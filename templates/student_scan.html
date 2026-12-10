@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Votre présence{% endblock %}
+{% block shell_class %}student-shell{% endblock %}
+{% block content %}
+<section class="student-page">
+  <div class="student-brand"><span class="brand-mark">P</span><span>présence<span class="brand-dot">.</span></span></div>
+  <div class="student-context"><span class="student-course-mark">◎</span><div><strong>{{ call.classroom.name }}</strong><small>{{ call.classroom.subject or 'Appel de présence' }} · {{ call.started_at.strftime('%d/%m/%Y') }}</small></div></div>
+  <section id="student-link-panel" class="student-card {% if student %}hidden{% endif %}">
+    <div class="student-card-kicker">PREMIÈRE CONNEXION</div><h1>On fait connaissance.</h1><p>Associez cet appareil à votre matricule. Votre code de vérification vous a été communiqué par votre professeur.</p>
+    <form id="link-form" class="form-stack">
+      <label>Matricule<input name="student_number" autocomplete="username" placeholder="Ex. ETU-2025-0142" required maxlength="80"></label>
+      <label>Code de vérification<input name="verification_code" type="password" autocomplete="one-time-code" placeholder="Votre code personnel" required maxlength="200"></label>
+      <button class="button button-primary button-wide" type="submit">Associer cet appareil <span>→</span></button>
+      <div id="link-error" class="student-error hidden" role="alert"></div>
+    </form>
+    <p class="privacy-note"><span>▣</span> Vos informations sont utilisées uniquement pour confirmer votre présence. Aucun compte étudiant n’est créé.</p>
+  </section>
+  <section id="student-result" class="student-card student-result hidden" aria-live="polite">
+    <div id="result-symbol" class="result-symbol">✓</div><div class="student-card-kicker" id="result-kicker">VOTRE PRÉSENCE</div><h1 id="result-title">Présent, à l’heure</h1><p id="result-detail"></p><button id="retry-mark" class="button button-light button-wide hidden" type="button">Réessayer après un nouveau scan</button>
+  </section>
+  <p class="student-footer">Un souci ? Demandez de l’aide à votre professeur.</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const callId = {{ call.id }};
+  const qrToken = {{ token|tojson }};
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const linkPanel = document.getElementById('student-link-panel');
+  const resultPanel = document.getElementById('student-result');
+  const linkError = document.getElementById('link-error');
+  let hasDevice = {{ 'true' if student else 'false' }};
+  let alreadyAttempted = false;
+
+  async function markPresence() {
+    if (alreadyAttempted) return;
+    alreadyAttempted = true;
+    const response = await fetch('/api/public/marquer', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+      body: JSON.stringify({call_id: callId, qr_token: qrToken})
+    });
+    const result = await response.json();
+    linkPanel.classList.add('hidden');
+    resultPanel.classList.remove('hidden');
+    const success = response.ok;
+    resultPanel.classList.toggle('result-success', success && result.status === 'on_time');
+    resultPanel.classList.toggle('result-late', success && result.status === 'late');
+    resultPanel.classList.toggle('result-failure', !success);
+    document.getElementById('result-symbol').textContent = success ? (result.status === 'late' ? '⌁' : '✓') : '!';
+    document.getElementById('result-kicker').textContent = success ? 'PRÉSENCE ENREGISTRÉE' : 'SCAN NON VALIDÉ';
+    document.getElementById('result-title').textContent = success ? result.message : (result.error || 'Le scan a échoué.');
+    document.getElementById('result-detail').textContent = success ? `${result.name} · ${result.scanned_at}` : 'Vérifiez le message ci-dessus et demandez de l’aide si nécessaire.';
+    if (!success && ['refuse_code_expired', 'refuse_call_closed'].includes(result.result)) {
+      const retry = document.getElementById('retry-mark');
+      retry.classList.remove('hidden');
+      retry.addEventListener('click', () => location.reload(), {once: true});
+    }
+  }
+
+  if (hasDevice) markPresence();
+
+  document.getElementById('link-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    button.textContent = 'Vérification…';
+    linkError.classList.add('hidden');
+    try {
+      const response = await fetch('/api/public/lier', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+        body: JSON.stringify({
+          call_id: callId,
+          student_number: form.get('student_number'),
+          verification_code: form.get('verification_code')
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Impossible d’associer cet appareil.');
+      hasDevice = true;
+      await markPresence();
+    } catch (error) {
+      linkError.textContent = error.message;
+      linkError.classList.remove('hidden');
+      button.disabled = false;
+      button.innerHTML = 'Associer cet appareil <span>→</span>';
+    }
+  });
+})();
+</script>
+{% endblock %}

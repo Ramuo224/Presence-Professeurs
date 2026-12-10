@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Appel · {{ classroom.name }}{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{{ url_for('class_detail', class_id=classroom.id) }}">{{ classroom.name }}</a><span>/</span><strong>{% if call.status == 'open' %}Appel en direct{% else %}Rapport d’appel{% endif %}</strong></div>
+<section class="live-heading">
+  <div><div class="eyebrow"><span class="eyebrow-line"></span>{% if call.status == 'open' %}<span class="live-label"><i></i> EN DIRECT</span>{% else %}RAPPORT DE SÉANCE{% endif %}</div><h1>{{ classroom.name }}<span class="heading-dot">.</span></h1><p class="muted">{{ call.started_at.strftime('%A %d %B %Y · %H:%M') }} <span class="eyebrow-sep">·</span> Tolérance {{ call.tolerance_minutes }} min <span class="eyebrow-sep">·</span> Absence après {{ call.absence_minutes }} min</p></div>
+  <div class="live-actions"><a class="button button-light button-small" href="{{ url_for('export_class', class_id=classroom.id, call_id=call.id, format='xlsx') }}">↓ Excel</a><a class="button button-light button-small" href="{{ url_for('export_class', class_id=classroom.id, call_id=call.id, format='pdf') }}">↓ PDF</a>{% if call.status == 'open' %}<form action="{{ url_for('close_call', call_id=call.id) }}" method="post" onsubmit="return confirm('Clôturer l’appel ? Les étudiants non marqués passeront absents.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-danger" type="submit">Clôturer l’appel <span>→</span></button></form>{% endif %}</div>
+</section>
+
+<section class="live-overview">
+  <div class="live-count-panel"><div class="panel-kicker">PRÉSENCES ENREGISTRÉES</div><div class="live-big-count"><strong id="present-count">0</strong><span>/ <span id="total-count">0</span></span></div><div class="live-progress"><span id="progress-bar"></span></div><p><span id="on-time-count">0</span> à l’heure <i>·</i> <span id="late-count">0</span> en retard <i>·</i> <span id="absent-count">0</span> absents</p><div class="last-updated"><span class="online-dot"></span><span id="sync-label">Synchronisation en cours</span></div></div>
+  {% if call.status == 'open' %}
+    <div class="qr-panel"><div class="qr-copy"><div class="panel-kicker">À VOUS DE JOUER</div><h2>Scannez pour<br><em>vous signaler.</em></h2><p>Ouvrez l’appareil photo et pointez-le vers le code.</p><div class="qr-timer"><span class="timer-dot"></span> Nouveau code dans <strong id="qr-countdown">20</strong> s</div></div><div class="qr-image-wrap"><img id="live-qr" alt="Code QR dynamique de l’appel"><span class="qr-caption"><i></i> CODE SÉCURISÉ</span></div></div>
+  {% else %}
+    <div class="closed-summary"><div class="closed-mark">✓</div><div><div class="panel-kicker">APPEL TERMINÉ</div><h2>Votre séance est clôturée.</h2><p>Le {{ call.closed_at.strftime('%d/%m/%Y à %H:%M') if call.closed_at else '' }} · Les étudiants non marqués ont été comptés absents.</p></div></div>
+  {% endif %}
+</section>
+
+<section class="attendance-section">
+  <div class="section-title-row"><div><div class="panel-kicker">SUIVI DE LA CLASSE</div><h2>Liste de présence <span class="count-badge" id="list-count">0</span></h2></div><div class="legend"><span><i class="legend-green"></i>À l’heure</span><span><i class="legend-orange"></i>En retard</span><span><i class="legend-red"></i>Absent</span></div></div>
+  <div class="table-wrap"><table class="data-table attendance-table"><thead><tr><th>ÉTUDIANT</th><th>MATRICULE</th><th>STATUT</th><th>HEURE D’ARRIVÉE</th><th>RETARD</th><th></th></tr></thead><tbody id="attendance-body"><tr><td colspan="6" class="loading-cell">Chargement de la liste…</td></tr></tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const callId = {{ call.id }};
+  const open = {{ 'true' if call.status == 'open' else 'false' }};
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const body = document.getElementById('attendance-body');
+  let refreshTimer;
+
+  function statusLabel(status) {
+    return {on_time: 'À l’heure', late: 'En retard', absent: 'Absent'}[status] || status;
+  }
+
+  async function refreshList() {
+    try {
+      const response = await fetch(`/api/appels/${callId}/presences`, {cache: 'no-store'});
+      if (!response.ok) throw new Error('La liste n’a pas pu être actualisée.');
+      const data = await response.json();
+      document.getElementById('present-count').textContent = data.present;
+      document.getElementById('total-count').textContent = data.total;
+      document.getElementById('on-time-count').textContent = data.on_time;
+      document.getElementById('late-count').textContent = data.late;
+      document.getElementById('absent-count').textContent = data.absent;
+      document.getElementById('list-count').textContent = data.total;
+      document.getElementById('progress-bar').style.width = `${data.total ? data.present / data.total * 100 : 0}%`;
+      document.getElementById('sync-label').textContent = `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;
+      body.innerHTML = data.students.map((student) => `
+        <tr>
+          <td><div class="student-cell"><span class="avatar">${student.name.split(' ').map(part => part[0] || '').join('').slice(0, 2).toUpperCase()}</span><strong>${escapeHtml(student.name)}</strong></div></td>
+          <td class="mono">${escapeHtml(student.number)}</td>
+          <td><span class="status-badge status-${student.status}"><i></i>${statusLabel(student.status)}</span>${student.reason ? `<small class="correction-note">${escapeHtml(student.reason)}</small>` : ''}</td>
+          <td class="time-cell">${student.scanned_at || '—'}</td>
+          <td>${student.status === 'late' ? `<span class="late-count">${student.late_minutes} min</span>` : '—'}</td>
+          <td>${!open ? `<button class="text-button correction-button" data-id="${student.attendance_id}" data-status="${student.status}">Corriger</button>` : ''}</td>
+        </tr>`).join('');
+      if (!data.students.length) body.innerHTML = '<tr><td colspan="6" class="loading-cell">Aucun étudiant dans cet appel.</td></tr>';
+      body.querySelectorAll('.correction-button').forEach(button => button.addEventListener('click', () => correctAttendance(button)));
+    } catch (error) {
+      document.getElementById('sync-label').textContent = error.message;
+    }
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
+  }
+
+  async function correctAttendance(button) {
+    const status = prompt('Nouveau statut : on_time, late ou absent', button.dataset.status);
+    if (!status || !['on_time', 'late', 'absent'].includes(status)) return;
+    const reason = prompt('Motif obligatoire de la correction :');
+    if (!reason || !reason.trim()) return;
+    const response = await fetch(`/api/presences/${button.dataset.id}`, {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+      body: JSON.stringify({status, reason: reason.trim()})
+    });
+    const result = await response.json();
+    if (!response.ok) { alert(result.error || 'La correction a échoué.'); return; }
+    await refreshList();
+  }
+
+  async function updateQr() {
+    try {
+      const response = await fetch(`/api/appels/${callId}/qr`, {cache: 'no-store'});
+      if (!response.ok) throw new Error('Impossible de renouveler le code QR.');
+      const result = await response.json();
+      document.getElementById('live-qr').src = `/api/appels/${callId}/qr.png?ts=${Date.now()}`;
+      let remaining = result.expires_in;
+      document.getElementById('qr-countdown').textContent = remaining;
+      clearInterval(window.qrTicker);
+      window.qrTicker = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) { clearInterval(window.qrTicker); updateQr(); }
+        else document.getElementById('qr-countdown').textContent = remaining;
+      }, 1000);
+    } catch (error) {
+      document.getElementById('qr-countdown').textContent = '!';
+    }
+  }
+
+  refreshList();
+  if (open) {
+    refreshTimer = setInterval(refreshList, 3000);
+    updateQr();
+  } else {
+    refreshList();
+  }
+})();
+</script>
+{% endblock %}

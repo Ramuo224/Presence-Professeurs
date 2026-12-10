@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}{{ classroom.name }}{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{{ url_for('index') }}">Mes classes</a><span>/</span><strong>{{ classroom.name }}</strong></div>
+<section class="page-heading class-heading">
+  <div>
+    <div class="eyebrow"><span class="eyebrow-line"></span> {{ classroom.subject or 'ESPACE DE COURS' }}{% if classroom.school_year %}<span class="eyebrow-sep">·</span>{{ classroom.school_year }}{% endif %}</div>
+    <h1>{{ classroom.name }}<span class="heading-dot">.</span></h1>
+    <p class="muted">{{ students|length }} étudiant{{ 's' if students|length != 1 else '' }} · {{ calls|length }} appel{{ 's' if calls|length != 1 else '' }} enregistré{{ 's' if calls|length != 1 else '' }}</p>
+  </div>
+  <a class="button button-primary" href="#demarrer-appel"><span class="button-play">▶</span> Démarrer l’appel</a>
+</section>
+
+<section class="class-toolbar">
+  <a class="button button-light button-small" href="#etudiants">Gérer les étudiants</a>
+  <div class="toolbar-right"><span class="toolbar-status"><span class="online-dot"></span> Liste synchronisée</span><details class="class-edit-control"><summary>Modifier la classe</summary><form action="{{ url_for('edit_class', class_id=classroom.id) }}" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Nom<input name="name" value="{{ classroom.name }}" maxlength="120" required></label><label>Matière<input name="subject" value="{{ classroom.subject }}" maxlength="120"></label><label>Année scolaire<input name="school_year" value="{{ classroom.school_year }}" maxlength="20"></label><button class="button button-primary button-small" type="submit">Enregistrer</button></form></details></div>
+</section>
+
+<section class="roster-section" id="etudiants">
+  <div class="section-title-row roster-title"><div><div class="panel-kicker">VOTRE GROUPE</div><h2>Étudiants <span class="count-badge">{{ students|length }}</span></h2></div>
+    <div class="export-actions"><a class="button button-light button-small" href="{{ url_for('export_class', class_id=classroom.id, format='xlsx') }}">↓ Excel</a><a class="button button-light button-small" href="{{ url_for('export_class', class_id=classroom.id, format='pdf') }}">↓ PDF</a></div>
+  </div>
+  {% if students %}
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>ÉTUDIANT</th><th>MATRICULE</th><th>PRÉSENCE</th><th>RETARDS</th><th>APPAREIL</th><th></th></tr></thead>
+      <tbody>
+      {% for student in students %}
+        <tr>
+          <td><div class="student-cell"><span class="avatar avatar-{{ loop.index % 5 }}">{{ student.first_name[:1]|upper }}{{ student.last_name[:1]|upper }}</span><span><strong>{{ student.first_name }} {{ student.last_name }}</strong><small>Étudiant</small></span></div>
+            <details class="edit-student">
+              <summary>Modifier les informations</summary>
+              <form action="{{ url_for('edit_student', class_id=classroom.id, student_id=student.id) }}" method="post" class="inline-edit">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input name="first_name" value="{{ student.first_name }}" aria-label="Prénom" required>
+                <input name="last_name" value="{{ student.last_name }}" aria-label="Nom" required>
+                <input name="student_number" value="{{ student.student_number }}" aria-label="Matricule" required>
+                <button class="button button-primary button-small" type="submit">Enregistrer</button>
+              </form>
+            </details>
+          </td>
+          <td class="mono">{{ student.student_number }}</td>
+          <td>{% if statistics[student.id].rate is not none %}<span class="stat-rate">{{ statistics[student.id].rate }}%</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td><span class="late-count">{{ statistics[student.id].late }}</span></td>
+          <td>{% if student.device_hash %}<span class="device-badge device-linked"><span></span> Lié</span>{% else %}<span class="device-badge"><span></span> À lier</span>{% endif %}</td>
+          <td class="row-actions">
+            {% if student.device_hash %}
+              <form action="{{ url_for('unlock_device', class_id=classroom.id, student_id=student.id) }}" method="post" onsubmit="return confirm('Délier l’appareil de {{ student.first_name }} {{ student.last_name }} ?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="text-button" type="submit">Débloquer</button>
+              </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <div class="compact-empty"><span>◎</span><div><strong>Votre liste est encore vide.</strong><p>Ajoutez un étudiant ou importez votre fichier ci-dessous.</p></div></div>
+  {% endif %}
+</section>
+
+<div class="management-grid">
+  <section class="management-card">
+    <div class="panel-kicker">AJOUTER À LA MAIN</div><h3>Un nouvel étudiant</h3><p class="muted small-copy">Le code de vérification est transmis directement à l’étudiant et n’est jamais stocké en clair.</p>
+    <form action="{{ url_for('add_student', class_id=classroom.id) }}" method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-two"><label>Prénom<input name="first_name" required maxlength="100"></label><label>Nom<input name="last_name" required maxlength="100"></label></div>
+      <div class="form-two"><label>Matricule<input name="student_number" required maxlength="80"></label><label>Code de vérification<input name="verification_code" required maxlength="200" autocomplete="off"></label></div>
+      <button class="button button-dark button-wide" type="submit">Ajouter à la classe <span>→</span></button>
+    </form>
+  </section>
+  <section class="management-card import-card">
+    <div class="panel-kicker">IMPORTER UNE LISTE</div><h3>Votre fichier, en un clic.</h3><p class="muted small-copy">Fichier CSV ou Excel (.xlsx) avec les colonnes matricule, nom, prénom et code de vérification.</p>
+    <form action="{{ url_for('import_students', class_id=classroom.id) }}" method="post" enctype="multipart/form-data" class="upload-box">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="upload-label"><span class="upload-icon">↑</span><strong id="file-name">Choisir un fichier CSV ou Excel</strong><small>2 Mo maximum · jusqu’à 2 000 étudiants</small><input type="file" name="file" accept=".csv,.xlsx,.xlsm" required onchange="document.getElementById('file-name').textContent=this.files[0]?.name||'Choisir un fichier CSV ou Excel'"></label>
+      <button class="button button-light button-wide" type="submit">Importer la liste <span>→</span></button>
+    </form>
+  </section>
+</div>
+
+<section class="wifi-panel">
+  <div class="wifi-copy"><span class="wifi-icon">⌁</span><div><h3>Contrôle du réseau Wi-Fi</h3><p>Facultatif : limitez les scans à l’adresse IP publique du réseau de votre école.</p></div></div>
+  <form action="{{ url_for('save_wifi', class_id=classroom.id) }}" method="post" class="wifi-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input id="wifi-ip" name="wifi_ip" value="{{ classroom.wifi_ip or '' }}" placeholder="Ex. 203.0.113.42" aria-label="Adresse IP autorisée">
+    <button class="button button-light button-small" type="button" id="detect-ip">Détecter mon IP</button>
+    <button class="button button-dark button-small" type="submit">Enregistrer</button>
+  </form>
+  {% if classroom.wifi_ip %}<div class="wifi-current"><span class="online-dot"></span> Adresse autorisée : <strong>{{ classroom.wifi_ip }}</strong></div>{% endif %}
+</section>
+
+<section class="call-settings" id="demarrer-appel">
+  <div class="call-settings-copy"><span class="call-settings-icon">◎</span><div><div class="panel-kicker">PRÊT POUR LE COURS ?</div><h2>Lancez l’appel.</h2><p>Un QR dynamique s’affiche. Vos étudiants scannent, la liste se met à jour en direct.</p></div></div>
+  <form action="{{ url_for('start_call', class_id=classroom.id) }}" method="post" class="call-settings-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-two"><label>Tolérance avant retard <span class="input-suffix"><input type="number" name="tolerance_minutes" min="0" max="240" value="10" required><i>min</i></span></label><label>Seuil d’absence <span class="input-suffix"><input type="number" name="absence_minutes" min="1" max="600" value="30" required><i>min</i></span></label></div>
+    <label class="check-row"><input type="checkbox" name="wifi_required" {% if not classroom.wifi_ip %}disabled{% endif %}><span>Exiger le Wi-Fi de l’école{% if not classroom.wifi_ip %}<small>Enregistrez d’abord une adresse IP autorisée.</small>{% endif %}</span></label>
+    <button class="button button-primary button-wide" type="submit"><span class="button-play">▶</span> Démarrer l’appel maintenant <span>→</span></button>
+  </form>
+</section>
+
+<section class="history-section">
+  <div class="section-title-row"><div><div class="panel-kicker">VOS SÉANCES</div><h2>Historique des appels <span class="count-badge">{{ calls|length }}</span></h2></div></div>
+  {% if calls %}
+    <div class="history-list">
+      {% for call in calls %}
+        <a class="history-row" href="{{ url_for('live_call', call_id=call.id) }}">
+          <span class="history-date"><strong>{{ call.started_at.strftime('%d') }}</strong><small>{{ call.started_at.strftime('%b %Y') }}</small></span>
+          <span class="history-info"><strong>{{ call.started_at.strftime('%A %d %B · %H:%M') }}</strong><small>Tolérance {{ call.tolerance_minutes }} min · Absence après {{ call.absence_minutes }} min{% if call.wifi_required %} · Wi-Fi requis{% endif %}</small></span>
+          <span class="history-state {% if call.status == 'open' %}state-open{% endif %}">{% if call.status == 'open' %}<i></i> En cours{% else %}Clôturé{% endif %}</span>
+          <span class="history-arrow">→</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% else %}<div class="compact-empty"><span>◷</span><div><strong>Vos appels apparaîtront ici.</strong><p>Démarrez un appel pour créer votre premier rapport.</p></div></div>{% endif %}
+</section>
+
+<details class="danger-zone"><summary>Zone de suppression de la classe</summary><form action="{{ url_for('delete_class', class_id=classroom.id) }}" method="post" onsubmit="return confirm('Cette action supprimera la classe et tout son historique. Continuer ?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label>Saisissez <strong>{{ classroom.name }}</strong> pour confirmer<input name="confirm" required></label><button class="button button-danger button-small" type="submit">Supprimer la classe et ses données</button></form></details>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('detect-ip')?.addEventListener('click', async () => {
+  const button = document.getElementById('detect-ip');
+  button.disabled = true;
+  button.textContent = 'Détection…';
+  try {
+    const response = await fetch('{{ url_for("network_ip") }}');
+    if (!response.ok) throw new Error('Impossible de détecter cette adresse.');
+    document.getElementById('wifi-ip').value = (await response.json()).ip;
+    button.textContent = 'Adresse détectée';
+  } catch (error) {
+    button.textContent = error.message;
+    button.disabled = false;
+  }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% set titles = {"login": "Connexion", "register": "Créer un compte", "forgot": "Mot de passe oublié", "reset": "Nouveau mot de passe"} %}
+{% block title %}{{ titles[mode] }}{% endblock %}
+{% block shell_class %}auth-shell{% endblock %}
+{% block content %}
+<section class="auth-layout">
+  <div class="auth-story">
+    <div class="eyebrow"><span class="eyebrow-line"></span> L’appel, sans friction</div>
+    <h1>Le temps du cours<br><em>mérite mieux.</em></h1>
+    <p>Un QR code, un scan, et toute votre classe est comptée. Simple pour vous. Rapide pour eux.</p>
+    <div class="story-points">
+      <span><i>01</i>Un code qui change toutes les 20 secondes</span>
+      <span><i>02</i>Le suivi se met à jour en direct</span>
+      <span><i>03</i>Vos rapports, prêts à exporter</span>
+    </div>
+    <div class="story-decoration" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  </div>
+  <div class="auth-panel">
+    <div class="auth-panel-inner">
+      <div class="auth-mobile-mark">P</div>
+      {% if mode == "login" %}
+        <div class="panel-kicker">RAVI DE VOUS REVOIR</div>
+        <h2>Bon retour.</h2><p class="muted">Connectez-vous pour retrouver vos classes.</p>
+        <form method="post" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Adresse e-mail<input type="email" name="email" autocomplete="email" placeholder="vous@ecole.fr" required autofocus></label>
+          <label>Mot de passe<input type="password" name="password" autocomplete="current-password" placeholder="Votre mot de passe" required></label>
+          <div class="form-row-right"><a href="{{ url_for('forgot_password') }}">Mot de passe oublié ?</a></div>
+          <button class="button button-primary button-wide" type="submit">Se connecter <span>→</span></button>
+        </form>
+        <p class="auth-switch">Pas encore de compte ? <a href="{{ url_for('register') }}">Créer un compte</a></p>
+      {% elif mode == "register" %}
+        <div class="panel-kicker">VOTRE ESPACE DE TRAVAIL</div>
+        <h2>On commence ici.</h2><p class="muted">Créez un compte professeur pour organiser vos appels.</p>
+        <form method="post" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Votre nom<input name="name" autocomplete="name" placeholder="Ex. Amadou Diallo" maxlength="120" required autofocus></label>
+          <label>Adresse e-mail<input type="email" name="email" autocomplete="email" placeholder="vous@ecole.fr" required></label>
+          <label>Mot de passe<input type="password" name="password" autocomplete="new-password" placeholder="10 caractères minimum" minlength="10" required></label>
+          <button class="button button-primary button-wide" type="submit">Créer mon compte <span>→</span></button>
+        </form>
+        <p class="auth-switch">Déjà inscrit ? <a href="{{ url_for('login') }}">Se connecter</a></p>
+      {% elif mode == "forgot" %}
+        <div class="panel-kicker">RÉCUPÉRATION DU COMPTE</div>
+        <h2>On vous aide.</h2><p class="muted">Saisissez l’e-mail associé à votre compte. Un lien de réinitialisation vous sera envoyé.</p>
+        <form method="post" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Adresse e-mail<input type="email" name="email" autocomplete="email" placeholder="vous@ecole.fr" required autofocus></label>
+          <button class="button button-primary button-wide" type="submit">Envoyer le lien <span>→</span></button>
+        </form>
+        <p class="auth-switch"><a href="{{ url_for('login') }}">← Retour à la connexion</a></p>
+      {% else %}
+        <div class="panel-kicker">SÉCURITÉ DU COMPTE</div>
+        <h2>Nouveau départ.</h2><p class="muted">Choisissez un nouveau mot de passe (10 caractères minimum).</p>
+        <form method="post" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Nouveau mot de passe<input type="password" name="password" autocomplete="new-password" minlength="10" required autofocus></label>
+          <button class="button button-primary button-wide" type="submit">Modifier le mot de passe <span>→</span></button>
+        </form>
+      {% endif %}
+    </div>
+    <div class="auth-legal">Conçu pour le quotidien des professeurs <span>·</span> Interface en français</div>
+  </div>
+</section>
+{% endblock %}

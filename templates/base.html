@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="theme-color" content="#102a43">
+  <title>{% block title %}Présence{% endblock %} · Présence</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">P</span>
+      <span>présence<span class="brand-dot">.</span><small>ESPACE PROFESSEUR</small></span>
+    </a>
+    {% if current_teacher %}
+      <nav class="topnav">
+        <a href="{{ url_for('index') }}">Mes classes</a>
+        <span class="teacher-pill"><span class="online-dot"></span>{{ current_teacher.name }}</span>
+        <form action="{{ url_for('logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="nav-logout" type="submit">Déconnexion</button>
+        </form>
+      </nav>
+    {% else %}
+      <a class="nav-link" href="{{ url_for('login') }}">Espace professeur <span aria-hidden="true">↗</span></a>
+    {% endif %}
+  </header>
+  <main class="page-shell {% block shell_class %}{% endblock %}">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-stack" aria-live="polite">
+          {% for category, message in messages %}
+            <div class="flash flash-{{ category }}"><span>{{ message }}</span><button type="button" aria-label="Fermer" onclick="this.parentElement.remove()">×</button></div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer"><span>Présence · Gestion simple des appels</span><span>Vos données restent sous votre contrôle</span></footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

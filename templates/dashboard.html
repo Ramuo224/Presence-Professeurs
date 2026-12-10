@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Mes classes{% endblock %}
+{% block content %}
+<section class="page-heading dashboard-heading">
+  <div>
+    <div class="eyebrow"><span class="eyebrow-line"></span> VOTRE ESPACE</div>
+    <h1>Bonjour {{ current_teacher.name.split(' ')[0] }}<span class="heading-dot">.</span></h1>
+    <p class="muted">Vos classes, vos appels, tout au même endroit.</p>
+  </div>
+  <a class="button button-primary" href="#nouvelle-classe"><span class="plus">+</span> Nouvelle classe</a>
+</section>
+
+<section class="overview-strip">
+  <div class="overview-item"><span class="overview-icon icon-indigo">▦</span><div><strong>{{ classes|length }}</strong><small>classe{{ 's' if classes|length != 1 else '' }}</small></div></div>
+  <div class="overview-separator"></div>
+  <div class="overview-item"><span class="overview-icon icon-teal">◎</span><div><strong>{{ total_students }}</strong><small>étudiant{{ 's' if total_students != 1 else '' }}</small></div></div>
+  <div class="overview-note"><span class="online-dot"></span> Vos données sont à jour</div>
+</section>
+
+<div class="section-title-row"><div><div class="panel-kicker">ENSEIGNEMENT</div><h2>Mes classes <span class="count-badge">{{ classes|length }}</span></h2></div></div>
+{% if classes %}
+  <section class="class-grid">
+    {% for classroom, summary, latest in classes %}
+      <article class="class-card">
+        <div class="class-card-top"><span class="class-icon">{{ classroom.name[:1]|upper }}</span><span class="class-year">{{ classroom.school_year or 'Année scolaire' }}</span></div>
+        <h3>{{ classroom.name }}</h3>
+        <p class="class-subject">{{ classroom.subject or 'Matière non précisée' }}</p>
+        <div class="class-card-stats">
+          <div><strong>{{ classroom.students|length }}</strong><span>étudiants</span></div>
+          <div><strong>{{ classroom.calls|length }}</strong><span>appels</span></div>
+        </div>
+        {% if latest %}
+          <div class="last-call {% if latest.status == 'open' %}last-call-live{% endif %}">
+            <span class="last-call-dot"></span>
+            {% if latest.status == 'open' %}Appel en cours{% else %}Dernier appel · {{ latest.started_at.strftime('%d/%m/%Y') }}{% endif %}
+            {% if summary %}<b>{{ summary.present }}/{{ summary.total }}</b>{% endif %}
+          </div>
+        {% else %}
+          <div class="last-call"><span class="last-call-dot muted-dot"></span>Aucun appel pour le moment</div>
+        {% endif %}
+        <a class="card-action" href="{{ url_for('class_detail', class_id=classroom.id) }}">Ouvrir la classe <span>→</span></a>
+      </article>
+    {% endfor %}
+    <a class="new-class-card" href="#nouvelle-classe"><span class="new-class-plus">+</span><strong>Ajouter une classe</strong><small>Commencez par créer votre espace de cours</small></a>
+  </section>
+{% else %}
+  <section class="empty-state">
+    <div class="empty-illustration"><span>▦</span><i>+</i></div>
+    <h3>Votre espace commence ici.</h3>
+    <p>Créez une classe, ajoutez vos étudiants et lancez votre premier appel en quelques instants.</p>
+    <a class="button button-primary" href="#nouvelle-classe">Créer ma première classe <span>→</span></a>
+  </section>
+{% endif %}
+
+<section class="create-class-panel" id="nouvelle-classe">
+  <div class="create-copy"><div class="panel-kicker">NOUVEL ESPACE DE COURS</div><h2>Une nouvelle classe ?</h2><p>Créez votre classe, puis ajoutez vos étudiants manuellement ou importez-les depuis un fichier.</p><div class="create-note"><span>✦</span> Vous gardez le contrôle de vos listes et de vos données.</div></div>
+  <form action="{{ url_for('create_class') }}" method="post" class="create-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Nom de la classe<input name="name" placeholder="Ex. Terminale S2" maxlength="120" required></label>
+    <div class="form-two"><label>Matière<input name="subject" placeholder="Ex. Mathématiques" maxlength="120"></label><label>Année scolaire<input name="school_year" placeholder="2025–2026" maxlength="20"></label></div>
+    <button class="button button-primary button-wide" type="submit">Créer la classe <span>→</span></button>
+  </form>
+</section>
+{% endblock %}
