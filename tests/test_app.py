@@ -4,6 +4,8 @@ import unittest
 from datetime import timedelta
 from unittest.mock import patch
 
+from openpyxl import Workbook
+
 from app import Attendance, AttendanceCall, Classroom, Student, create_app, db, qr_token, utcnow
 
 
@@ -234,6 +236,50 @@ class PresenceAppTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["result"], "refuse_wifi")
+
+    def test_import_accepts_french_csv_and_excel_files(self):
+        csv_import = self.client.post(
+            f"/classes/{self.class_id}/import",
+            data={
+                "csrf_token": self.get_csrf(self.client),
+                "file": (
+                    io.BytesIO(
+                        "matricule;nom;prénom;code de vérification\n"
+                        "ETU-003;Traoré;Mariam;secret-csv\n".encode("cp1252")
+                    ),
+                    "liste.csv",
+                ),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(csv_import.status_code, 200)
+        self.assertIn("1 étudiant(s) importé(s).", csv_import.get_data(as_text=True))
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["matricule", "nom", "prénom", "code de vérification"])
+        sheet.append(["ETU-004", "Koné", "Aïcha", "secret-excel"])
+        excel_file = io.BytesIO()
+        workbook.save(excel_file)
+        excel_file.seek(0)
+        excel_import = self.client.post(
+            f"/classes/{self.class_id}/import",
+            data={
+                "csrf_token": self.get_csrf(self.client),
+                "file": (excel_file, "liste.xlsx"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(excel_import.status_code, 200)
+        self.assertIn("1 étudiant(s) importé(s).", excel_import.get_data(as_text=True))
+        self.assertEqual(
+            db.session.execute(
+                db.select(Student).where(Student.student_number == "ETU-004")
+            ).scalar_one().first_name,
+            "Aïcha",
+        )
 
     def test_teacher_cannot_access_another_teachers_class(self):
         other_client = self.app.test_client()

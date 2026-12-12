@@ -40,7 +40,7 @@ Enregistrez l’IP publique du réseau de l’établissement depuis la page de c
 
 ## Import des étudiants
 
-Utilisez un fichier `.csv`, `.xlsx` ou `.xlsm` avec les en-têtes :
+Utilisez un fichier `.csv`, `.xlsx` ou `.xlsm` avec les en-têtes. Les fichiers CSV séparés par des virgules ou des points-virgules sont acceptés, ainsi que les encodages UTF-8 et Windows-1252 :
 
 ```text
 matricule,nom,prénom,code de vérification
@@ -58,4 +58,14 @@ Les tests exercent les règles de présence, l’expiration du QR, la liaison d�
 
 ## Mise en ligne
 
-GitHub stocke le code source ; il n’héberge pas l’application Flask. Pour la rendre accessible aux professeurs et aux étudiants, déployez-la sur un hébergeur Python avec HTTPS, un stockage persistant pour PostgreSQL et un domaine public. Configurez `DATABASE_URL`, `SECRET_KEY` et, si nécessaire, les variables SMTP.
+### Déployer sur Render
+
+Le fichier `render.yaml` configure le service web et sa base PostgreSQL dans la région de Francfort. Le service web utilise l’offre gratuite de Render ; il peut s’endormir après une période sans trafic et mettre un moment à répondre au premier accès. PostgreSQL utilise le plus petit palier payant (`0.1c-256mb`) afin de conserver les données. Vérifiez le tarif affiché par Render avant de confirmer la création.
+
+1. Envoyez le projet sur GitHub.
+2. Dans Render, choisissez **New > Blueprint**, puis connectez le dépôt contenant `render.yaml`.
+3. Vérifiez les ressources et leur coût, puis confirmez leur création.
+
+Render génère `SECRET_KEY` et relie automatiquement `DATABASE_URL` à PostgreSQL. `TRUST_PROXY` est activé pour le proxy HTTPS de Render. Les variables SMTP restent à configurer séparément si vous souhaitez activer la réinitialisation du mot de passe par courriel.
+
+Le déploiement crée une base vide : les données de `instance\presence.db` sur votre ordinateur ne sont pas copiées automatiquement. Exportez-les et migrez-les avant de basculer si vous souhaitez conserver les comptes et les classes déjà créés.

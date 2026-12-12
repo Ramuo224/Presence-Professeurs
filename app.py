@@ -16,6 +16,7 @@ from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urljoin
+from zipfile import BadZipFile
 
 import qrcode
 from flask import (
@@ -34,6 +35,7 @@ from flask import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
@@ -464,11 +466,27 @@ def parse_roster(file_storage):
         raise ValueError("Choisissez un fichier CSV ou Excel.")
     extension = Path(filename).suffix.lower()
     if extension == ".csv":
-        content = file_storage.stream.read().decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(content))
+        raw_content = file_storage.stream.read()
+        try:
+            content = raw_content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            content = raw_content.decode("cp1252")
+        sample = content[:8192]
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            delimiter = dialect.delimiter
+        except csv.Error:
+            first_line = content.splitlines()[0] if content else ""
+            delimiter = max((",", ";", "\t"), key=first_line.count)
+        reader = csv.DictReader(io.StringIO(content), delimiter=delimiter)
         rows = list(reader)
     elif extension in {".xlsx", ".xlsm"}:
-        workbook = load_workbook(file_storage.stream, read_only=True, data_only=True)
+        try:
+            workbook = load_workbook(file_storage.stream, read_only=True, data_only=True)
+        except (BadZipFile, InvalidFileException) as exc:
+            raise ValueError(
+                "Le fichier Excel est illisible. Enregistrez-le au format .xlsx ou .xlsm."
+            ) from exc
         sheet = workbook.active
         values = sheet.iter_rows(values_only=True)
         headers = [str(value or "").strip() for value in next(values, ())]
