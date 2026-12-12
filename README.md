@@ -60,12 +60,12 @@ Les tests exercent les règles de présence, l’expiration du QR, la liaison d�
 
 ### Déployer sur Render
 
-Le fichier `render.yaml` configure le service web et sa base PostgreSQL dans la région de Francfort. Le service web utilise l’offre gratuite de Render ; il peut s’endormir après une période sans trafic et mettre un moment à répondre au premier accès. PostgreSQL utilise le plus petit palier payant (`0.1c-256mb`) afin de conserver les données. Vérifiez le tarif affiché par Render avant de confirmer la création.
+Le fichier `render.yaml` configure le service web Render existant en Oregon et demande `DATABASE_URL` comme variable secrète. Pour rester sur une offre gratuite, une base Neon Free peut être utilisée : son offre gratuite est permanente, avec des quotas (1 Go de stockage et 100 heures de calcul par projet) et une mise en veille automatique après inactivité. Le service web gratuit Render s’endort également après 15 minutes sans trafic et son système de fichiers local n’est pas persistant.
 
 1. Envoyez le projet sur GitHub.
-2. Dans Render, choisissez **New > Blueprint**, puis connectez le dépôt contenant `render.yaml`.
-3. Vérifiez les ressources et leur coût, puis confirmez leur création.
+2. Créez un projet PostgreSQL sur Neon avec l’offre Free et copiez sa chaîne de connexion PostgreSQL.
+3. Dans les paramètres du service Render `Presence-Professeurs`, ajoutez `DATABASE_URL` avec cette chaîne comme valeur secrète, puis redéployez.
 
-Render génère `SECRET_KEY` et relie automatiquement `DATABASE_URL` à PostgreSQL. `TRUST_PROXY` est activé pour le proxy HTTPS de Render. Les variables SMTP restent à configurer séparément si vous souhaitez activer la réinitialisation du mot de passe par courriel.
+`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Les variables SMTP restent à configurer séparément si vous souhaitez activer la réinitialisation du mot de passe par courriel.
 
-Le déploiement crée une base vide : les données de `instance\presence.db` sur votre ordinateur ne sont pas copiées automatiquement. Exportez-les et migrez-les avant de basculer si vous souhaitez conserver les comptes et les classes déjà créés.
+La nouvelle base sera vide : les données de `instance\presence.db` sur votre ordinateur et celles éventuellement stockées par le service Render ne sont pas copiées automatiquement. Neon Free met le calcul en veille après inactivité ; la première requête suivante peut être plus lente.

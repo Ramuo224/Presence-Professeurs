@@ -1,24 +1,15 @@
 services:
   - type: web
-    name: presence-professeurs
+    name: Presence-Professeurs
     runtime: python
     plan: free
-    region: frankfurt
+    region: oregon
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: presence-postgres
-          property: connectionString
+        sync: false
       - key: SECRET_KEY
         generateValue: true
       - key: TRUST_PROXY
         value: "1"
-
-databases:
-  - name: presence-postgres
-    databaseName: presence
-    user: presence
-    plan: 0.1c-256mb
-    region: frankfurt
