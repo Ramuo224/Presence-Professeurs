@@ -46,6 +46,7 @@ from werkzeug.utils import secure_filename
 from xml.sax.saxutils import escape
 
 db = SQLAlchemy()
+MIN_STUDENT_VERIFICATION_CODE_LENGTH = 16
 
 
 def utcnow() -> datetime:
@@ -261,7 +262,29 @@ def create_app(test_config: dict | None = None) -> Flask:
 
 def current_teacher() -> Teacher | None:
     teacher_id = session.get("teacher_id")
-    return db.session.get(Teacher, teacher_id) if teacher_id else None
+    if not teacher_id:
+        return None
+    teacher = db.session.get(Teacher, teacher_id)
+    session_version = session.get("_teacher_session_version")
+    if (
+        teacher is None
+        or not isinstance(session_version, str)
+        or not hmac.compare_digest(session_version, teacher_session_version(teacher))
+    ):
+        session.pop("teacher_id", None)
+        session.pop("_teacher_session_version", None)
+        return None
+    return teacher
+
+
+def teacher_session_version(teacher: Teacher) -> str:
+    secret_key = current_app.secret_key
+    if secret_key is None:
+        raise RuntimeError("SECRET_KEY is not configured.")
+    key = secret_key.encode("utf-8") if isinstance(secret_key, str) else secret_key
+    return hmac.new(
+        key, teacher.password_hash.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
 
 
 def login_required(view):
@@ -516,6 +539,13 @@ def parse_roster(file_storage):
             continue
         if not all((number, first, last, verification)):
             raise ValueError(f"Ligne {row_number} : matricule, nom, prénom et code requis.")
+        if len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH:
+            raise ValueError(
+                f"Ligne {row_number} : le code de vérification doit contenir "
+                f"au moins {MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères."
+            )
+        if len(verification) > 200:
+            raise ValueError(f"Ligne {row_number} : le code de vérification est trop long.")
         cleaned.append((number, last, first, verification))
     if not cleaned:
         raise ValueError("Aucun étudiant valide trouvé dans le fichier.")
@@ -577,6 +607,7 @@ def register_routes(app: Flask) -> None:
                 db.session.commit()
                 session.clear()
                 session["teacher_id"] = teacher.id
+                session["_teacher_session_version"] = teacher_session_version(teacher)
                 flash("Votre compte professeur est créé.", "success")
                 return redirect(url_for("index"))
         return render_template("auth.html", mode="register")
@@ -599,6 +630,7 @@ def register_routes(app: Flask) -> None:
                 else:
                     session.clear()
                     session["teacher_id"] = teacher.id
+                    session["_teacher_session_version"] = teacher_session_version(teacher)
                     flash("Bienvenue, votre session est ouverte.", "success")
                     return redirect(url_for("index"))
         return render_template("auth.html", mode="login")
@@ -667,6 +699,7 @@ def register_routes(app: Flask) -> None:
                 teacher.password_hash = generate_password_hash(password)
                 reset.used_at = utcnow()
                 db.session.commit()
+                session.clear()
                 flash("Votre mot de passe a été modifié. Connectez-vous.", "success")
                 return redirect(url_for("login"))
         return render_template("auth.html", mode="reset")
@@ -761,6 +794,12 @@ def register_routes(app: Flask) -> None:
         verification = request.form.get("verification_code", "").strip()
         if not all((number, last, first, verification)):
             flash("Tous les champs étudiant sont obligatoires.", "error")
+        elif len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH:
+            flash(
+                f"Le code de vérification doit contenir au moins "
+                f"{MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères.",
+                "error",
+            )
         elif any(len(value) > max_len for value, max_len in (
             (number, 80), (last, 100), (first, 100), (verification, 200)
         )):
@@ -837,8 +876,17 @@ def register_routes(app: Flask) -> None:
         number = request.form.get("student_number", "").strip()
         last = request.form.get("last_name", "").strip()
         first = request.form.get("first_name", "").strip()
+        verification = request.form.get("verification_code", "").strip()
         if not number or not last or not first:
             flash("Matricule, nom et prénom sont requis.", "error")
+        elif len(verification) > 200 or (
+            verification and len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH
+        ):
+            flash(
+                f"Le nouveau code doit contenir entre "
+                f"{MIN_STUDENT_VERIFICATION_CODE_LENGTH} et 200 caractères.",
+                "error",
+            )
         else:
             duplicate = db.session.execute(
                 select(Student).where(
@@ -853,6 +901,8 @@ def register_routes(app: Flask) -> None:
                 student.student_number = number
                 student.last_name = last
                 student.first_name = first
+                if verification:
+                    student.verification_hash = hash_secret(verification)
                 db.session.commit()
                 flash("Les informations de l'étudiant ont été mises à jour.", "success")
         return redirect(url_for("class_detail", class_id=class_id))
@@ -1044,8 +1094,18 @@ def register_routes(app: Flask) -> None:
         if call is None or call.status != "open":
             return jsonify(error="Appel introuvable ou clôturé."), 404
         verification = str(data.get("verification_code", "")).strip()
-        if not student_number or not verification or len(student_number) > 80 or len(verification) > 200:
-            return jsonify(error="Saisissez votre matricule et votre code de vérification."), 400
+        if (
+            not student_number
+            or len(student_number) > 80
+            or len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH
+            or len(verification) > 200
+        ):
+            return jsonify(
+                error=(
+                    "Saisissez votre matricule et un code de vérification "
+                    f"d'au moins {MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères."
+                )
+            ), 400
         student = db.session.execute(
             select(Student).where(
                 Student.classroom_id == call.classroom_id,

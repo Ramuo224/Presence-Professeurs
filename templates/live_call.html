@@ -49,7 +49,7 @@
       document.getElementById('sync-label').textContent = `Mis à jour à ${new Date().toLocaleTimeString('fr-FR')}`;
       body.innerHTML = data.students.map((student) => `
         <tr>
-          <td><div class="student-cell"><span class="avatar">${student.name.split(' ').map(part => part[0] || '').join('').slice(0, 2).toUpperCase()}</span><strong>${escapeHtml(student.name)}</strong></div></td>
+          <td><div class="student-cell"><span class="avatar">${escapeHtml(student.name.split(' ').map(part => part[0] || '').join('').slice(0, 2).toUpperCase())}</span><strong>${escapeHtml(student.name)}</strong></div></td>
           <td class="mono">${escapeHtml(student.number)}</td>
           <td><span class="status-badge status-${student.status}"><i></i>${statusLabel(student.status)}</span>${student.reason ? `<small class="correction-note">${escapeHtml(student.reason)}</small>` : ''}</td>
           <td class="time-cell">${student.scanned_at || '—'}</td>

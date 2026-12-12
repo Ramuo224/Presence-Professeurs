@@ -34,6 +34,7 @@
                 <input name="first_name" value="{{ student.first_name }}" aria-label="Prénom" required>
                 <input name="last_name" value="{{ student.last_name }}" aria-label="Nom" required>
                 <input name="student_number" value="{{ student.student_number }}" aria-label="Matricule" required>
+                <input name="verification_code" aria-label="Nouveau code de vérification (facultatif)" placeholder="Nouveau code (facultatif)" minlength="16" maxlength="200" autocomplete="off">
                 <button class="button button-primary button-small" type="submit">Enregistrer</button>
               </form>
             </details>
@@ -60,16 +61,16 @@
 
 <div class="management-grid">
   <section class="management-card">
-    <div class="panel-kicker">AJOUTER À LA MAIN</div><h3>Un nouvel étudiant</h3><p class="muted small-copy">Le code de vérification est transmis directement à l’étudiant et n’est jamais stocké en clair.</p>
+    <div class="panel-kicker">AJOUTER À LA MAIN</div><h3>Un nouvel étudiant</h3><p class="muted small-copy">Utilisez un code unique et difficile à deviner de 16 caractères minimum. Transmettez-le à l’étudiant par un canal privé ; il n’est jamais stocké en clair.</p>
     <form action="{{ url_for('add_student', class_id=classroom.id) }}" method="post" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="form-two"><label>Prénom<input name="first_name" required maxlength="100"></label><label>Nom<input name="last_name" required maxlength="100"></label></div>
-      <div class="form-two"><label>Matricule<input name="student_number" required maxlength="80"></label><label>Code de vérification<input name="verification_code" required maxlength="200" autocomplete="off"></label></div>
+      <div class="form-two"><label>Matricule<input name="student_number" required maxlength="80"></label><label>Code de vérification<input name="verification_code" required minlength="16" maxlength="200" autocomplete="off"></label></div>
       <button class="button button-dark button-wide" type="submit">Ajouter à la classe <span>→</span></button>
     </form>
   </section>
   <section class="management-card import-card">
-    <div class="panel-kicker">IMPORTER UNE LISTE</div><h3>Votre fichier, en un clic.</h3><p class="muted small-copy">Fichier CSV ou Excel (.xlsx) avec les colonnes matricule, nom, prénom et code de vérification.</p>
+    <div class="panel-kicker">IMPORTER UNE LISTE</div><h3>Votre fichier, en un clic.</h3><p class="muted small-copy">Fichier CSV ou Excel (.xlsx) avec les colonnes matricule, nom, prénom et un code unique de vérification de 16 caractères minimum.</p>
     <form action="{{ url_for('import_students', class_id=classroom.id) }}" method="post" enctype="multipart/form-data" class="upload-box">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label class="upload-label"><span class="upload-icon">↑</span><strong id="file-name">Choisir un fichier CSV ou Excel</strong><small>2 Mo maximum · jusqu’à 2 000 étudiants</small><input type="file" name="file" accept=".csv,.xlsx,.xlsm" required onchange="document.getElementById('file-name').textContent=this.files[0]?.name||'Choisir un fichier CSV ou Excel'"></label>
