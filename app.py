@@ -9,13 +9,13 @@ import json
 import logging
 import os
 import secrets
-import smtplib
 import time
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
 from zipfile import BadZipFile
 
 import qrcode
@@ -228,6 +228,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             "REGISTRATION_APPROVAL_EMAIL", ""
         ).strip(),
         PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/"),
+        BREVO_API_KEY=os.environ.get("BREVO_API_KEY", "").strip(),
+        EMAIL_FROM=os.environ.get("EMAIL_FROM", "").strip(),
     )
     if test_config:
         app.config.update(test_config)
@@ -477,26 +479,64 @@ def make_device_cookie(response, class_id: int, token: str) -> None:
     )
 
 
-def send_password_reset_email(email: str, reset_url: str) -> bool:
-    host = os.environ.get("SMTP_HOST")
-    if not host:
-        return False
-    message = EmailMessage()
-    message["Subject"] = "Réinitialisation de votre mot de passe"
-    message["From"] = os.environ.get("SMTP_FROM", "noreply@presence.local")
-    message["To"] = email
-    message.set_content(
-        "Pour choisir un nouveau mot de passe, ouvrez ce lien valable 30 minutes :\n"
-        f"{reset_url}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail."
+class EmailDeliveryError(RuntimeError):
+    pass
+
+
+def email_delivery_configured() -> bool:
+    return bool(
+        current_app.config.get("BREVO_API_KEY")
+        and current_app.config.get("EMAIL_FROM")
     )
-    port = int(os.environ.get("SMTP_PORT", "587"))
-    with smtplib.SMTP(host, port, timeout=10) as smtp:
-        smtp.starttls()
-        username = os.environ.get("SMTP_USER")
-        if username:
-            smtp.login(username, os.environ.get("SMTP_PASSWORD", ""))
-        smtp.send_message(message)
+
+
+def send_transactional_email(recipient: str, subject: str, content: str) -> bool:
+    if not email_delivery_configured():
+        return False
+
+    payload = json.dumps(
+        {
+            "sender": {
+                "name": "Présence",
+                "email": current_app.config["EMAIL_FROM"],
+            },
+            "to": [{"email": recipient}],
+            "subject": subject,
+            "textContent": content,
+        }
+    )
+    api_request = Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=payload.encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": current_app.config["BREVO_API_KEY"],
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(api_request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise EmailDeliveryError(
+                    f"Brevo returned unexpected HTTP status {response.status}."
+                )
+    except HTTPError as exc:
+        raise EmailDeliveryError(
+            f"Brevo rejected the email request (HTTP {exc.code})."
+        ) from None
+    except URLError as exc:
+        raise EmailDeliveryError("Could not connect to Brevo's email API.") from exc
     return True
+
+
+def send_password_reset_email(email: str, reset_url: str) -> bool:
+    return send_transactional_email(
+        email,
+        "Réinitialisation de votre mot de passe",
+        "Pour choisir un nouveau mot de passe, ouvrez ce lien valable 30 minutes :\n"
+        f"{reset_url}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.",
+    )
 
 
 def send_registration_approval_email(
@@ -505,14 +545,9 @@ def send_registration_approval_email(
     applicant_email: str,
     review_url: str,
 ) -> bool:
-    host = os.environ.get("SMTP_HOST")
-    if not host:
-        return False
-    message = EmailMessage()
-    message["Subject"] = "Demande d'inscription à Présence"
-    message["From"] = os.environ.get("SMTP_FROM", "noreply@presence.local")
-    message["To"] = admin_email
-    message.set_content(
+    return send_transactional_email(
+        admin_email,
+        "Demande d'inscription à Présence",
         "Une nouvelle inscription attend votre décision.\n\n"
         f"Nom : {applicant_name}\n"
         f"Adresse e-mail : {applicant_email}\n\n"
@@ -520,16 +555,8 @@ def send_registration_approval_email(
         "dans les 24 heures :\n"
         f"{review_url}\n\n"
         "L'ouverture du lien ne prend aucune décision. Vous devrez confirmer "
-        "votre choix sur la page."
+        "votre choix sur la page.",
     )
-    port = int(os.environ.get("SMTP_PORT", "587"))
-    with smtplib.SMTP(host, port, timeout=10) as smtp:
-        smtp.starttls()
-        username = os.environ.get("SMTP_USER")
-        if username:
-            smtp.login(username, os.environ.get("SMTP_PASSWORD", ""))
-        smtp.send_message(message)
-    return True
 
 
 def parse_roster(file_storage):
@@ -718,11 +745,12 @@ def register_routes(app: Flask) -> None:
                         if not email_sent:
                             db.session.rollback()
                             current_app.logger.error(
-                                "SMTP_HOST non configuré pour l'approbation des inscriptions"
+                                "BREVO_API_KEY ou EMAIL_FROM non configuré "
+                                "pour l'approbation des inscriptions"
                             )
                             flash(
                                 "La demande n’a pas été envoyée. "
-                                "L’administrateur doit vérifier la configuration SMTP.",
+                                "L’administrateur doit vérifier la configuration e-mail.",
                                 "error",
                             )
                         else:
@@ -732,7 +760,7 @@ def register_routes(app: Flask) -> None:
                                 "après son approbation.",
                                 "success",
                             )
-                    except (OSError, smtplib.SMTPException, ValueError):
+                    except (EmailDeliveryError, OSError, ValueError):
                         db.session.rollback()
                         current_app.logger.exception(
                             "Échec d'envoi de la demande d'approbation d'inscription"
@@ -872,7 +900,7 @@ def register_routes(app: Flask) -> None:
             teacher = db.session.execute(
                 select(Teacher).where(Teacher.email == email)
             ).scalar_one_or_none()
-            if teacher and os.environ.get("SMTP_HOST"):
+            if teacher and email_delivery_configured():
                 raw_token = secrets.token_urlsafe(32)
                 db.session.add(
                     PasswordReset(
@@ -882,17 +910,31 @@ def register_routes(app: Flask) -> None:
                     )
                 )
                 db.session.commit()
+                public_base_url = (
+                    current_app.config.get("PUBLIC_BASE_URL") or request.url_root
+                ).rstrip("/")
                 reset_url = urljoin(
-                    request.url_root, url_for("reset_password", token=raw_token)
+                    public_base_url + "/",
+                    url_for("reset_password", token=raw_token).lstrip("/"),
                 )
                 try:
-                    send_password_reset_email(email, reset_url)
-                except (OSError, smtplib.SMTPException) as exc:
+                    email_sent = send_password_reset_email(email, reset_url)
+                    if not email_sent:
+                        current_app.logger.error(
+                            "BREVO_API_KEY ou EMAIL_FROM non configuré pour le reset de mot de passe"
+                        )
+                except (EmailDeliveryError, OSError, ValueError):
                     current_app.logger.exception("Échec d'envoi du courriel de réinitialisation")
-                    flash("L'envoi du courriel a échoué. Vérifiez la configuration SMTP.", "error")
+                    flash(
+                        "L'envoi du courriel a échoué. Vérifiez la configuration "
+                        "de l’envoi e-mail.",
+                        "error",
+                    )
                     return render_template("auth.html", mode="forgot")
-            elif not os.environ.get("SMTP_HOST"):
-                current_app.logger.warning("SMTP_HOST non configuré pour le reset de mot de passe")
+            elif teacher:
+                current_app.logger.warning(
+                    "BREVO_API_KEY ou EMAIL_FROM non configuré pour le reset de mot de passe"
+                )
             flash(
                 "Si cette adresse est associée à un compte et que le courriel est configuré, "
                 "un lien de réinitialisation a été envoyé.",

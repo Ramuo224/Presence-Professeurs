@@ -4,7 +4,7 @@ Application web de gestion des appels par QR code, conçue à partir du cahier d
 
 ## Fonctionnalités
 
-- Comptes professeurs, connexion, déconnexion et réinitialisation de mot de passe par e-mail (SMTP configurable).
+- Comptes professeurs, connexion, déconnexion et réinitialisation de mot de passe par e-mail via Brevo.
 - Classes, listes d’étudiants, ajout manuel ou import CSV/Excel.
 - QR codes signés HMAC renouvelés toutes les 20 secondes ; la période courante et la précédente sont acceptées.
 - Liaison d’un appareil avec matricule et code de vérification ; les codes et jetons sont stockés sous forme de hash.
@@ -30,13 +30,13 @@ Ouvrez ensuite <http://127.0.0.1:5000>. La base SQLite est créée dans `instanc
 
 Pour un déploiement, définissez `SECRET_KEY` avec une valeur aléatoire persistante et `DATABASE_URL` avec une base PostgreSQL. Activez le proxy approuvé avec `TRUST_PROXY=1` uniquement si l’application est derrière un proxy inverse de confiance. En HTTPS, les cookies d’appareil sont automatiquement marqués `Secure`.
 
-### Réinitialisation par courriel
+### Envoi des courriels
 
-Le formulaire de réinitialisation nécessite une configuration SMTP. Définissez `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER` et `SMTP_PASSWORD`. Sans serveur SMTP configuré, la demande n’envoie pas de courriel.
+Les courriels transactionnels (approbation d’inscription et réinitialisation du mot de passe) passent par l’API HTTPS de Brevo. Cela fonctionne avec l’offre Render Free, qui bloque les connexions SMTP sortantes. Configurez `BREVO_API_KEY` avec une clé API Brevo et `EMAIL_FROM` avec une adresse d’expéditeur vérifiée dans Brevo.
 
 ### Approbation des inscriptions
 
-Chaque nouvelle demande de compte reste bloquée jusqu’à la décision de l’administrateur. Configurez `REGISTRATION_APPROVAL_EMAIL` avec l’adresse qui reçoit les demandes, `PUBLIC_BASE_URL` avec l’URL HTTPS publique du site, ainsi que les variables SMTP ci-dessus. L’e-mail contient un lien sécurisé, à usage unique et valable 24 heures, qui ouvre une page pour approuver ou refuser la demande. Les comptes déjà existants restent actifs.
+Chaque nouvelle demande de compte reste bloquée jusqu’à la décision de l’administrateur. Configurez `REGISTRATION_APPROVAL_EMAIL` avec l’adresse qui reçoit les demandes et `PUBLIC_BASE_URL` avec l’URL HTTPS publique du site. L’e-mail contient un lien sécurisé, à usage unique et valable 24 heures, qui ouvre une page pour approuver ou refuser la demande. Les comptes déjà existants restent actifs.
 
 ### Contrôle Wi-Fi
 
@@ -70,6 +70,6 @@ Le fichier `render.yaml` configure le service web Render existant en Oregon et d
 2. Créez un projet PostgreSQL sur Neon avec l’offre Free et copiez sa chaîne de connexion PostgreSQL.
 3. Dans les paramètres du service Render `Presence-Professeurs`, ajoutez `DATABASE_URL` avec cette chaîne comme valeur secrète, puis redéployez.
 
-`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Les variables SMTP restent à configurer séparément si vous souhaitez activer la réinitialisation du mot de passe par courriel.
+`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Pour l’envoi de courriels, configurez `BREVO_API_KEY` et `EMAIL_FROM`. L’approbation des inscriptions nécessite également `REGISTRATION_APPROVAL_EMAIL` et `PUBLIC_BASE_URL`.
 
 La nouvelle base sera vide : les données de `instance\presence.db` sur votre ordinateur et celles éventuellement stockées par le service Render ne sont pas copiées automatiquement. Neon Free met le calcul en veille après inactivité ; la première requête suivante peut être plus lente.

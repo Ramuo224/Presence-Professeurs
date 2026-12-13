@@ -1,9 +1,10 @@
 import hashlib
 import io
+import json
 import time
 import unittest
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 from openpyxl import Workbook
@@ -20,6 +21,7 @@ from app import (
     db,
     hash_secret,
     qr_token,
+    send_transactional_email,
     utcnow,
 )
 
@@ -34,6 +36,8 @@ class PresenceAppTests(unittest.TestCase):
                 "WTF_CSRF_ENABLED": False,
                 "REGISTRATION_APPROVAL_EMAIL": "admin@example.com",
                 "PUBLIC_BASE_URL": "https://presence.example",
+                "BREVO_API_KEY": "test-brevo-api-key",
+                "EMAIL_FROM": "verified@example.com",
             }
         )
         self.context = self.app.app_context()
@@ -49,6 +53,24 @@ class PresenceAppTests(unittest.TestCase):
         db.session.remove()
         db.drop_all()
         self.context.pop()
+
+    def test_transactional_email_uses_brevo_https_api(self):
+        response = MagicMock()
+        response.status = 201
+        response_context = MagicMock()
+        response_context.__enter__.return_value = response
+        with patch("app.urlopen", return_value=response_context) as open_url:
+            sent = send_transactional_email(
+                "admin@example.com", "Test", "Message de test"
+            )
+
+        self.assertTrue(sent)
+        api_request = open_url.call_args.args[0]
+        self.assertEqual(api_request.full_url, "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(api_request.get_header("Api-key"), "test-brevo-api-key")
+        payload = json.loads(api_request.data.decode("utf-8"))
+        self.assertEqual(payload["to"], [{"email": "admin@example.com"}])
+        self.assertEqual(payload["textContent"], "Message de test")
 
     @staticmethod
     def get_csrf(client):
@@ -333,24 +355,24 @@ class PresenceAppTests(unittest.TestCase):
         ).scalar_one()
         self.assertIsNone(registration.password_hash)
 
-    def test_registration_is_not_saved_when_approval_email_cannot_be_sent(self):
+    def test_registration_is_not_saved_when_email_api_is_unavailable(self):
         applicant = self.app.test_client()
         with patch("app.send_registration_approval_email", return_value=False):
             response = applicant.post(
                 "/inscription",
                 data={
                     "csrf_token": self.get_csrf(applicant),
-                    "name": "SMTP indisponible",
-                    "email": "smtp-error@example.com",
+                    "name": "API indisponible",
+                    "email": "api-error@example.com",
                     "password": "un-mot-de-passe-solide",
                 },
                 follow_redirects=True,
             )
-        self.assertIn("configuration SMTP", response.get_data(as_text=True))
+        self.assertIn("configuration e-mail", response.get_data(as_text=True))
         self.assertIsNone(
             db.session.execute(
                 db.select(RegistrationRequest).where(
-                    RegistrationRequest.email == "smtp-error@example.com"
+                    RegistrationRequest.email == "api-error@example.com"
                 )
             ).scalar_one_or_none()
         )
