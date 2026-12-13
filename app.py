@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from zipfile import BadZipFile
 
 import qrcode
@@ -188,6 +188,18 @@ class PasswordReset(db.Model):
     used_at = db.Column(db.DateTime(timezone=True))
 
 
+class RegistrationRequest(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(254), nullable=False, unique=True, index=True)
+    password_hash = db.Column(db.String(256))
+    token_hash = db.Column(db.String(64), nullable=False, unique=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    decided_at = db.Column(db.DateTime(timezone=True))
+    approved = db.Column(db.Boolean)
+
+
 class Attempt(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     key = db.Column(db.String(120), nullable=False, unique=True)
@@ -212,6 +224,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         SESSION_COOKIE_SAMESITE="Lax",
         REMEMBER_COOKIE_HTTPONLY=True,
         QR_PERIOD_SECONDS=20,
+        REGISTRATION_APPROVAL_EMAIL=os.environ.get(
+            "REGISTRATION_APPROVAL_EMAIL", ""
+        ).strip(),
+        PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/"),
     )
     if test_config:
         app.config.update(test_config)
@@ -483,6 +499,39 @@ def send_password_reset_email(email: str, reset_url: str) -> bool:
     return True
 
 
+def send_registration_approval_email(
+    admin_email: str,
+    applicant_name: str,
+    applicant_email: str,
+    review_url: str,
+) -> bool:
+    host = os.environ.get("SMTP_HOST")
+    if not host:
+        return False
+    message = EmailMessage()
+    message["Subject"] = "Demande d'inscription à Présence"
+    message["From"] = os.environ.get("SMTP_FROM", "noreply@presence.local")
+    message["To"] = admin_email
+    message.set_content(
+        "Une nouvelle inscription attend votre décision.\n\n"
+        f"Nom : {applicant_name}\n"
+        f"Adresse e-mail : {applicant_email}\n\n"
+        "Pour examiner la demande et l'approuver ou la refuser, ouvrez ce lien "
+        "dans les 24 heures :\n"
+        f"{review_url}\n\n"
+        "L'ouverture du lien ne prend aucune décision. Vous devrez confirmer "
+        "votre choix sur la page."
+    )
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    with smtplib.SMTP(host, port, timeout=10) as smtp:
+        smtp.starttls()
+        username = os.environ.get("SMTP_USER")
+        if username:
+            smtp.login(username, os.environ.get("SMTP_PASSWORD", ""))
+        smtp.send_message(message)
+    return True
+
+
 def parse_roster(file_storage):
     filename = secure_filename(file_storage.filename or "")
     if not filename:
@@ -597,20 +646,176 @@ def register_routes(app: Flask) -> None:
                 select(Teacher).where(Teacher.email == email)
             ).scalar_one_or_none():
                 flash("Un compte existe déjà pour cette adresse e-mail.", "error")
+            elif not consume_attempt("registration-ip", 5, 3600) or not consume_attempt(
+                "registration-email", 2, 86400, email
+            ):
+                flash("Trop de demandes d’inscription. Réessayez plus tard.", "error")
             else:
-                teacher = Teacher(
-                    name=name,
-                    email=email,
-                    password_hash=generate_password_hash(password),
+                now = utcnow()
+                registration = db.session.execute(
+                    select(RegistrationRequest).where(
+                        RegistrationRequest.email == email
+                    )
+                ).scalar_one_or_none()
+                if (
+                    registration is not None
+                    and registration.decided_at is None
+                    and as_utc(registration.expires_at) > now
+                ):
+                    flash("Une demande est déjà en attente pour cette adresse.", "error")
+                    return render_template("auth.html", mode="register")
+
+                admin_email = current_app.config["REGISTRATION_APPROVAL_EMAIL"]
+                public_base_url = current_app.config["PUBLIC_BASE_URL"]
+                parsed_base_url = urlsplit(public_base_url)
+                valid_base_url = (
+                    parsed_base_url.scheme == "https"
+                    and parsed_base_url.netloc
+                    and not parsed_base_url.username
+                    and not parsed_base_url.password
+                    and not parsed_base_url.query
+                    and not parsed_base_url.fragment
                 )
-                db.session.add(teacher)
-                db.session.commit()
-                session.clear()
-                session["teacher_id"] = teacher.id
-                session["_teacher_session_version"] = teacher_session_version(teacher)
-                flash("Votre compte professeur est créé.", "success")
-                return redirect(url_for("index"))
+                if not admin_email or not valid_base_url:
+                    current_app.logger.error(
+                        "Approbation d'inscription non configurée "
+                        "(REGISTRATION_APPROVAL_EMAIL ou PUBLIC_BASE_URL manquant/invalide)"
+                    )
+                    flash(
+                        "Les inscriptions sont temporairement indisponibles. "
+                        "L’administrateur doit vérifier la configuration.",
+                        "error",
+                    )
+                else:
+                    raw_token = secrets.token_urlsafe(32)
+                    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+                    if registration is None:
+                        registration = RegistrationRequest(
+                            name=name,
+                            email=email,
+                            password_hash=generate_password_hash(password),
+                            token_hash=token_hash,
+                            expires_at=now + timedelta(hours=24),
+                        )
+                        db.session.add(registration)
+                    else:
+                        registration.name = name
+                        registration.password_hash = generate_password_hash(password)
+                        registration.token_hash = token_hash
+                        registration.expires_at = now + timedelta(hours=24)
+                        registration.created_at = now
+                        registration.decided_at = None
+                        registration.approved = None
+
+                    review_path = url_for("review_registration", token=raw_token)
+                    review_url = urljoin(
+                        public_base_url + "/", review_path.lstrip("/")
+                    )
+                    try:
+                        email_sent = send_registration_approval_email(
+                            admin_email, name, email, review_url
+                        )
+                        if not email_sent:
+                            db.session.rollback()
+                            current_app.logger.error(
+                                "SMTP_HOST non configuré pour l'approbation des inscriptions"
+                            )
+                            flash(
+                                "La demande n’a pas été envoyée. "
+                                "L’administrateur doit vérifier la configuration SMTP.",
+                                "error",
+                            )
+                        else:
+                            db.session.commit()
+                            flash(
+                                "Votre demande a été envoyée. Vous pourrez vous connecter "
+                                "après son approbation.",
+                                "success",
+                            )
+                    except (OSError, smtplib.SMTPException, ValueError):
+                        db.session.rollback()
+                        current_app.logger.exception(
+                            "Échec d'envoi de la demande d'approbation d'inscription"
+                        )
+                        flash(
+                            "L’envoi de la demande a échoué. Réessayez plus tard "
+                            "ou contactez l’administrateur.",
+                            "error",
+                        )
         return render_template("auth.html", mode="register")
+
+    @app.route("/inscription/validation/<token>", methods=["GET", "POST"])
+    def review_registration(token):
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        registration = db.session.execute(
+            select(RegistrationRequest).where(
+                RegistrationRequest.token_hash == token_hash
+            )
+        ).scalar_one_or_none()
+        if registration is None:
+            return render_template(
+                "registration_review.html", status="unavailable", registration=None
+            ), 404
+
+        if registration.decided_at is not None:
+            status = "approved" if registration.approved else "rejected"
+            return render_template(
+                "registration_review.html",
+                status=status,
+                registration=registration,
+            )
+        if as_utc(registration.expires_at) <= utcnow():
+            return render_template(
+                "registration_review.html",
+                status="expired",
+                registration=registration,
+            ), 410
+
+        if request.method == "POST":
+            decision = request.form.get("decision")
+            if decision not in {"approve", "reject"}:
+                abort(400, description="Décision d’approbation invalide.")
+            if decision == "approve":
+                existing_teacher = db.session.execute(
+                    select(Teacher).where(Teacher.email == registration.email)
+                ).scalar_one_or_none()
+                if existing_teacher is not None:
+                    return render_template(
+                        "registration_review.html",
+                        status="already_exists",
+                        registration=registration,
+                    ), 409
+                if registration.password_hash is None:
+                    return render_template(
+                        "registration_review.html",
+                        status="unavailable",
+                        registration=None,
+                    ), 410
+                db.session.add(
+                    Teacher(
+                        name=registration.name,
+                        email=registration.email,
+                        password_hash=registration.password_hash,
+                    )
+                )
+                registration.approved = True
+            else:
+                registration.approved = False
+            registration.password_hash = None
+            registration.decided_at = utcnow()
+            db.session.commit()
+            status = "approved" if decision == "approve" else "rejected"
+            return render_template(
+                "registration_review.html",
+                status=status,
+                registration=registration,
+            )
+
+        return render_template(
+            "registration_review.html",
+            status="pending",
+            registration=registration,
+        )
 
     @app.route("/connexion", methods=["GET", "POST"])
     def login():
@@ -626,7 +831,25 @@ def register_routes(app: Flask) -> None:
                 if teacher is None or not check_password_hash(
                     teacher.password_hash, password
                 ):
-                    flash("Adresse e-mail ou mot de passe incorrect.", "error")
+                    pending = db.session.execute(
+                        select(RegistrationRequest).where(
+                            RegistrationRequest.email == email,
+                            RegistrationRequest.decided_at.is_(None),
+                        )
+                    ).scalar_one_or_none()
+                    if (
+                        pending is not None
+                        and as_utc(pending.expires_at) > utcnow()
+                        and pending.password_hash is not None
+                        and check_password_hash(pending.password_hash, password)
+                    ):
+                        flash(
+                            "Votre demande d’inscription attend l’approbation "
+                            "de l’administrateur.",
+                            "error",
+                        )
+                    else:
+                        flash("Adresse e-mail ou mot de passe incorrect.", "error")
                 else:
                     session.clear()
                     session["teacher_id"] = teacher.id

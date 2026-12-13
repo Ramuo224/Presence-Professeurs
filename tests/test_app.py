@@ -4,6 +4,7 @@ import time
 import unittest
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from openpyxl import Workbook
 
@@ -12,6 +13,7 @@ from app import (
     AttendanceCall,
     Classroom,
     PasswordReset,
+    RegistrationRequest,
     Student,
     Teacher,
     create_app,
@@ -30,6 +32,8 @@ class PresenceAppTests(unittest.TestCase):
                 "SECRET_KEY": "test-key",
                 "SQLALCHEMY_DATABASE_URI": "sqlite://",
                 "WTF_CSRF_ENABLED": False,
+                "REGISTRATION_APPROVAL_EMAIL": "admin@example.com",
+                "PUBLIC_BASE_URL": "https://presence.example",
             }
         )
         self.context = self.app.app_context()
@@ -54,17 +58,41 @@ class PresenceAppTests(unittest.TestCase):
 
     def register(self, client, email):
         token = self.get_csrf(client)
-        response = client.post(
-            "/inscription",
+        with patch("app.send_registration_approval_email", return_value=True) as sender:
+            response = client.post(
+                "/inscription",
+                data={
+                    "csrf_token": token,
+                    "name": "Professeur Test",
+                    "email": email,
+                    "password": "un-mot-de-passe-solide",
+                },
+                follow_redirects=True,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("après son approbation", response.get_data(as_text=True))
+        review_path = urlsplit(sender.call_args.args[3]).path
+        review_page = client.get(review_path)
+        self.assertEqual(review_page.status_code, 200)
+        approved = client.post(
+            review_path,
             data={
-                "csrf_token": token,
-                "name": "Professeur Test",
+                "csrf_token": self.get_csrf(client),
+                "decision": "approve",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Inscription approuvée", approved.get_data(as_text=True))
+        login = client.post(
+            "/connexion",
+            data={
+                "csrf_token": self.get_csrf(client),
                 "email": email,
                 "password": "un-mot-de-passe-solide",
             },
             follow_redirects=True,
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(login.status_code, 200)
         return self.get_csrf(client)
 
     def create_class_and_call(self):
@@ -211,6 +239,121 @@ class PresenceAppTests(unittest.TestCase):
             headers={"X-CSRF-Token": token},
         )
         self.assertEqual(response.status_code, 409)
+
+    def test_registration_requires_email_approval_before_login(self):
+        applicant = self.app.test_client()
+        with patch("app.send_registration_approval_email", return_value=True) as sender:
+            submitted = applicant.post(
+                "/inscription",
+                data={
+                    "csrf_token": self.get_csrf(applicant),
+                    "name": "Nouvel Enseignant",
+                    "email": "nouveau@example.com",
+                    "password": "un-mot-de-passe-solide",
+                },
+                follow_redirects=True,
+            )
+        self.assertIn("après son approbation", submitted.get_data(as_text=True))
+        self.assertIsNone(
+            db.session.execute(
+                db.select(Teacher).where(Teacher.email == "nouveau@example.com")
+            ).scalar_one_or_none()
+        )
+        registration = db.session.execute(
+            db.select(RegistrationRequest).where(
+                RegistrationRequest.email == "nouveau@example.com"
+            )
+        ).scalar_one()
+
+        rejected_login = applicant.post(
+            "/connexion",
+            data={
+                "csrf_token": self.get_csrf(applicant),
+                "email": "nouveau@example.com",
+                "password": "un-mot-de-passe-solide",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("attend l’approbation", rejected_login.get_data(as_text=True))
+
+        review_path = urlsplit(sender.call_args.args[3]).path
+        review_page = applicant.get(review_path)
+        self.assertEqual(review_page.status_code, 200)
+        self.assertIn("Nouvel Enseignant", review_page.get_data(as_text=True))
+        self.assertIsNone(registration.decided_at)
+
+        approved = applicant.post(
+            review_path,
+            data={
+                "csrf_token": self.get_csrf(applicant),
+                "decision": "approve",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Inscription approuvée", approved.get_data(as_text=True))
+        self.assertIsNone(registration.password_hash)
+        self.assertIsNotNone(
+            db.session.execute(
+                db.select(Teacher).where(Teacher.email == "nouveau@example.com")
+            ).scalar_one_or_none()
+        )
+
+    def test_registration_can_be_rejected_from_approval_page(self):
+        applicant = self.app.test_client()
+        with patch("app.send_registration_approval_email", return_value=True) as sender:
+            applicant.post(
+                "/inscription",
+                data={
+                    "csrf_token": self.get_csrf(applicant),
+                    "name": "Demande refusée",
+                    "email": "refuse@example.com",
+                    "password": "un-mot-de-passe-solide",
+                },
+            )
+        review_path = urlsplit(sender.call_args.args[3]).path
+        applicant.get(review_path)
+        refused = applicant.post(
+            review_path,
+            data={
+                "csrf_token": self.get_csrf(applicant),
+                "decision": "reject",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Inscription refusée", refused.get_data(as_text=True))
+        self.assertIsNone(
+            db.session.execute(
+                db.select(Teacher).where(Teacher.email == "refuse@example.com")
+            ).scalar_one_or_none()
+        )
+        registration = db.session.execute(
+            db.select(RegistrationRequest).where(
+                RegistrationRequest.email == "refuse@example.com"
+            )
+        ).scalar_one()
+        self.assertIsNone(registration.password_hash)
+
+    def test_registration_is_not_saved_when_approval_email_cannot_be_sent(self):
+        applicant = self.app.test_client()
+        with patch("app.send_registration_approval_email", return_value=False):
+            response = applicant.post(
+                "/inscription",
+                data={
+                    "csrf_token": self.get_csrf(applicant),
+                    "name": "SMTP indisponible",
+                    "email": "smtp-error@example.com",
+                    "password": "un-mot-de-passe-solide",
+                },
+                follow_redirects=True,
+            )
+        self.assertIn("configuration SMTP", response.get_data(as_text=True))
+        self.assertIsNone(
+            db.session.execute(
+                db.select(RegistrationRequest).where(
+                    RegistrationRequest.email == "smtp-error@example.com"
+                )
+            ).scalar_one_or_none()
+        )
 
     def test_password_reset_revokes_existing_sessions(self):
         other_client = self.app.test_client()

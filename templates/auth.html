@@ -31,13 +31,13 @@
         <p class="auth-switch">Pas encore de compte ? <a href="{{ url_for('register') }}">Créer un compte</a></p>
       {% elif mode == "register" %}
         <div class="panel-kicker">VOTRE ESPACE DE TRAVAIL</div>
-        <h2>On commence ici.</h2><p class="muted">Créez un compte professeur pour organiser vos appels.</p>
+        <h2>On commence ici.</h2><p class="muted">Envoyez une demande de compte professeur. L’accès sera ouvert après approbation.</p>
         <form method="post" class="form-stack">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label>Votre nom<input name="name" autocomplete="name" placeholder="Ex. Amadou Diallo" maxlength="120" required autofocus></label>
           <label>Adresse e-mail<input type="email" name="email" autocomplete="email" placeholder="vous@ecole.fr" required></label>
           <label>Mot de passe<input type="password" name="password" autocomplete="new-password" placeholder="10 caractères minimum" minlength="10" required></label>
-          <button class="button button-primary button-wide" type="submit">Créer mon compte <span>→</span></button>
+          <button class="button button-primary button-wide" type="submit">Envoyer la demande <span>→</span></button>
         </form>
         <p class="auth-switch">Déjà inscrit ? <a href="{{ url_for('login') }}">Se connecter</a></p>
       {% elif mode == "forgot" %}

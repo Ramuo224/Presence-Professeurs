@@ -34,6 +34,10 @@ Pour un déploiement, définissez `SECRET_KEY` avec une valeur aléatoire persis
 
 Le formulaire de réinitialisation nécessite une configuration SMTP. Définissez `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER` et `SMTP_PASSWORD`. Sans serveur SMTP configuré, la demande n’envoie pas de courriel.
 
+### Approbation des inscriptions
+
+Chaque nouvelle demande de compte reste bloquée jusqu’à la décision de l’administrateur. Configurez `REGISTRATION_APPROVAL_EMAIL` avec l’adresse qui reçoit les demandes, `PUBLIC_BASE_URL` avec l’URL HTTPS publique du site, ainsi que les variables SMTP ci-dessus. L’e-mail contient un lien sécurisé, à usage unique et valable 24 heures, qui ouvre une page pour approuver ou refuser la demande. Les comptes déjà existants restent actifs.
+
 ### Contrôle Wi-Fi
 
 Enregistrez l’IP publique du réseau de l’établissement depuis la page de classe, puis cochez « Exiger le Wi-Fi de l’école » au démarrage de l’appel. Si l’application est déployée derrière un proxy, configurez ce proxy et n’activez `TRUST_PROXY=1` que lorsque ses en-têtes sont contrôlés par l’infrastructure.
