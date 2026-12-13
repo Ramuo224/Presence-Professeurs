@@ -7,6 +7,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from openpyxl import Workbook
+from sqlalchemy import event
 
 from app import (
     Attendance,
@@ -539,6 +540,48 @@ class PresenceAppTests(unittest.TestCase):
         self.register(other_client, "autre@example.com")
         self.assertEqual(other_client.get(f"/classes/{self.class_id}").status_code, 404)
         self.assertEqual(other_client.get(f"/appels/{self.call_id}").status_code, 404)
+
+    def test_class_and_live_attendance_queries_are_batched(self):
+        students = [
+            Student(
+                classroom_id=self.class_id,
+                student_number=f"FAST-{number:03d}",
+                first_name="Test",
+                last_name=f"Etudiant {number}",
+                verification_hash="unused-test-hash",
+            )
+            for number in range(2, 66)
+        ]
+        db.session.add_all(students)
+        db.session.flush()
+        db.session.add_all(
+            Attendance(call_id=self.call_id, student_id=student.id)
+            for student in students
+        )
+        db.session.commit()
+
+        select_count = []
+
+        def count_selects(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                select_count.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", count_selects)
+        try:
+            class_page = self.client.get(f"/classes/{self.class_id}")
+            self.assertEqual(class_page.status_code, 200)
+            self.assertLessEqual(len(select_count), 8)
+
+            select_count.clear()
+            db.session.expunge_all()
+            live_summary = self.client.get(
+                f"/api/appels/{self.call_id}/presences"
+            )
+            self.assertEqual(live_summary.status_code, 200)
+            self.assertEqual(live_summary.get_json()["total"], 65)
+            self.assertLessEqual(len(select_count), 8)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", count_selects)
 
     def test_exports_contain_roster_headers(self):
         token = self.get_csrf(self.client)

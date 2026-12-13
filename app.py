@@ -40,7 +40,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import case, select, update
+from sqlalchemy import case, func, select, update
+from sqlalchemy.orm import contains_eager
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 from xml.sax.saxutils import escape
@@ -465,8 +466,9 @@ def student_for_device(class_id: int) -> tuple[Student | None, str | None]:
 def attendance_rows(call: AttendanceCall):
     rows = db.session.execute(
         select(Attendance)
+        .join(Attendance.student)
+        .options(contains_eager(Attendance.student))
         .where(Attendance.call_id == call.id)
-        .join(Student)
         .order_by(Student.last_name, Student.first_name, Student.student_number)
     ).scalars()
     return list(rows)
@@ -878,26 +880,32 @@ def register_routes(app: Flask) -> None:
             .where(AttendanceCall.classroom_id == classroom.id)
             .order_by(AttendanceCall.started_at.desc())
         ).scalars()
-        statistics = {}
-        for student in students:
-            rows = db.session.execute(
-                select(Attendance).join(AttendanceCall).where(
-                    Attendance.student_id == student.id,
-                    AttendanceCall.status == "closed",
-                )
-            ).scalars()
-            rows = list(rows)
-            statistics[student.id] = {
-                "rate": round(
-                    100
-                    * sum(row.status in {"on_time", "late"} for row in rows)
-                    / len(rows),
-                    1,
-                )
-                if rows
-                else None,
-                "late": sum(row.status == "late" for row in rows),
-                "absent": sum(row.status == "absent" for row in rows),
+        statistics = {
+            student.id: {"rate": None, "late": 0, "absent": 0}
+            for student in students
+        }
+        attendance_statistics = db.session.execute(
+            select(
+                Attendance.student_id,
+                func.count(Attendance.id),
+                func.sum(
+                    case((Attendance.status.in_(("on_time", "late")), 1), else_=0)
+                ),
+                func.sum(case((Attendance.status == "late", 1), else_=0)),
+                func.sum(case((Attendance.status == "absent", 1), else_=0)),
+            )
+            .join(AttendanceCall, Attendance.call_id == AttendanceCall.id)
+            .where(
+                AttendanceCall.classroom_id == classroom.id,
+                AttendanceCall.status == "closed",
+            )
+            .group_by(Attendance.student_id)
+        ).all()
+        for student_id, total, attended, late, absent in attendance_statistics:
+            statistics[student_id] = {
+                "rate": round(100 * attended / total, 1),
+                "late": late,
+                "absent": absent,
             }
         return render_template(
             "class_detail.html",
