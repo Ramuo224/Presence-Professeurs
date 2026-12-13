@@ -518,6 +518,7 @@ class PresenceAppTests(unittest.TestCase):
             )
         self.assertEqual(excel_import.status_code, 200)
         self.assertIn("1 étudiant(s) importé(s).", excel_import.get_data(as_text=True))
+        self.assertIn("ETU-004", excel_import.get_data(as_text=True))
         self.assertEqual(
             db.session.execute(
                 db.select(Student).where(Student.student_number == "ETU-004")

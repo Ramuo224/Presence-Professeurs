@@ -872,7 +872,7 @@ def register_routes(app: Flask) -> None:
             select(Student)
             .where(Student.classroom_id == classroom.id)
             .order_by(Student.last_name, Student.first_name)
-        ).scalars()
+        ).scalars().all()
         calls = db.session.execute(
             select(AttendanceCall)
             .where(AttendanceCall.classroom_id == classroom.id)
@@ -902,7 +902,7 @@ def register_routes(app: Flask) -> None:
         return render_template(
             "class_detail.html",
             classroom=classroom,
-            students=list(students),
+            students=students,
             calls=list(calls),
             statistics=statistics,
         )
