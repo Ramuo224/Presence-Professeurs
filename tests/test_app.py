@@ -580,6 +580,20 @@ class PresenceAppTests(unittest.TestCase):
             self.assertEqual(live_summary.status_code, 200)
             self.assertEqual(live_summary.get_json()["total"], 65)
             self.assertLessEqual(len(select_count), 8)
+
+            for format_name, expected_type in (
+                ("xlsx", "spreadsheetml"),
+                ("pdf", "application/pdf"),
+            ):
+                select_count.clear()
+                db.session.expunge_all()
+                export = self.client.get(
+                    f"/classes/{self.class_id}/export"
+                    f"?format={format_name}&call_id={self.call_id}"
+                )
+                self.assertEqual(export.status_code, 200)
+                self.assertIn(expected_type, export.headers["Content-Type"])
+                self.assertLessEqual(len(select_count), 8)
         finally:
             event.remove(db.engine, "before_cursor_execute", count_selects)
 

@@ -1405,8 +1405,12 @@ def register_routes(app: Flask) -> None:
         classroom = owned_class(class_id)
         format_name = request.args.get("format", "").lower()
         call_id = request.args.get("call_id", type=int)
-        query = select(Attendance).join(AttendanceCall).join(Student).where(
-            AttendanceCall.classroom_id == classroom.id
+        query = (
+            select(Attendance)
+            .join(AttendanceCall, Attendance.call_id == AttendanceCall.id)
+            .join(Attendance.student)
+            .options(contains_eager(Attendance.student))
+            .where(AttendanceCall.classroom_id == classroom.id)
         )
         if call_id is not None:
             call = db.session.get(AttendanceCall, call_id)
