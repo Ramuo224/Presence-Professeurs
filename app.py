@@ -46,7 +46,9 @@ from werkzeug.utils import secure_filename
 from xml.sax.saxutils import escape
 
 db = SQLAlchemy()
-MIN_STUDENT_VERIFICATION_CODE_LENGTH = 16
+STUDENT_VERIFICATION_CODE_LENGTH = 6
+LEGACY_MIN_STUDENT_VERIFICATION_CODE_LENGTH = 16
+MAX_STUDENT_VERIFICATION_CODE_LENGTH = 200
 
 
 def utcnow() -> datetime:
@@ -74,6 +76,22 @@ def check_secret(value: str, encoded: str | None) -> bool:
         return hmac.compare_digest(digest.hex(), digest_hex)
     except (ValueError, TypeError):
         return False
+
+
+def is_new_student_verification_code(value: str) -> bool:
+    return (
+        len(value) == STUDENT_VERIFICATION_CODE_LENGTH
+        and value.isascii()
+        and value.isdigit()
+    )
+
+
+def is_linkable_student_verification_code(value: str) -> bool:
+    return is_new_student_verification_code(value) or (
+        LEGACY_MIN_STUDENT_VERIFICATION_CODE_LENGTH
+        <= len(value)
+        <= MAX_STUDENT_VERIFICATION_CODE_LENGTH
+    )
 
 
 class Teacher(db.Model):
@@ -576,20 +594,33 @@ def parse_roster(file_storage):
         number = field("matricule", "student_number", "numero")
         first = field("prénom", "prenom", "first_name")
         last = field("nom", "last_name")
-        verification = field(
-            "code de vérification", "code_verification", "code de verification", "code"
+        code_columns = (
+            "code de vérification",
+            "code_verification",
+            "code de verification",
+            "code",
         )
+        verification_value = next(
+            (row[name] for name in code_columns if name in row and row[name] is not None),
+            "",
+        )
+        if (
+            isinstance(verification_value, int)
+            and not isinstance(verification_value, bool)
+            and 0 <= verification_value < 10**STUDENT_VERIFICATION_CODE_LENGTH
+        ):
+            verification = f"{verification_value:0{STUDENT_VERIFICATION_CODE_LENGTH}d}"
+        else:
+            verification = str(verification_value).strip()
         if not any((number, first, last, verification)):
             continue
         if not all((number, first, last, verification)):
             raise ValueError(f"Ligne {row_number} : matricule, nom, prénom et code requis.")
-        if len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH:
+        if not is_new_student_verification_code(verification):
             raise ValueError(
                 f"Ligne {row_number} : le code de vérification doit contenir "
-                f"au moins {MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères."
+                f"exactement {STUDENT_VERIFICATION_CODE_LENGTH} chiffres."
             )
-        if len(verification) > 200:
-            raise ValueError(f"Ligne {row_number} : le code de vérification est trop long.")
         cleaned.append((number, last, first, verification))
     if not cleaned:
         raise ValueError("Aucun étudiant valide trouvé dans le fichier.")
@@ -871,10 +902,10 @@ def register_routes(app: Flask) -> None:
         verification = request.form.get("verification_code", "").strip()
         if not all((number, last, first, verification)):
             flash("Tous les champs étudiant sont obligatoires.", "error")
-        elif len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH:
+        elif not is_new_student_verification_code(verification):
             flash(
-                f"Le code de vérification doit contenir au moins "
-                f"{MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères.",
+                f"Le code de vérification doit contenir exactement "
+                f"{STUDENT_VERIFICATION_CODE_LENGTH} chiffres.",
                 "error",
             )
         elif any(len(value) > max_len for value, max_len in (
@@ -956,12 +987,10 @@ def register_routes(app: Flask) -> None:
         verification = request.form.get("verification_code", "").strip()
         if not number or not last or not first:
             flash("Matricule, nom et prénom sont requis.", "error")
-        elif len(verification) > 200 or (
-            verification and len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH
-        ):
+        elif verification and not is_new_student_verification_code(verification):
             flash(
-                f"Le nouveau code doit contenir entre "
-                f"{MIN_STUDENT_VERIFICATION_CODE_LENGTH} et 200 caractères.",
+                f"Le nouveau code doit contenir exactement "
+                f"{STUDENT_VERIFICATION_CODE_LENGTH} chiffres.",
                 "error",
             )
         else:
@@ -1174,13 +1203,12 @@ def register_routes(app: Flask) -> None:
         if (
             not student_number
             or len(student_number) > 80
-            or len(verification) < MIN_STUDENT_VERIFICATION_CODE_LENGTH
-            or len(verification) > 200
+            or not is_linkable_student_verification_code(verification)
         ):
             return jsonify(
                 error=(
                     "Saisissez votre matricule et un code de vérification "
-                    f"d'au moins {MIN_STUDENT_VERIFICATION_CODE_LENGTH} caractères."
+                    f"de {STUDENT_VERIFICATION_CODE_LENGTH} chiffres."
                 )
             ), 400
         student = db.session.execute(

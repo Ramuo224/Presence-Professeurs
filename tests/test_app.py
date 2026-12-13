@@ -17,6 +17,7 @@ from app import (
     Teacher,
     create_app,
     db,
+    check_secret,
     hash_secret,
     qr_token,
     send_transactional_email,
@@ -111,7 +112,7 @@ class PresenceAppTests(unittest.TestCase):
                 "student_number": "ETU-001",
                 "first_name": "Awa",
                 "last_name": "Diallo",
-                "verification_code": "code-secret-2026",
+                "verification_code": "042719",
             },
             follow_redirects=True,
         )
@@ -141,7 +142,7 @@ class PresenceAppTests(unittest.TestCase):
             json={
                 "call_id": self.call_id,
                 "student_number": "ETU-001",
-                "verification_code": "code-secret-2026",
+                "verification_code": "042719",
             },
             headers={"X-CSRF-Token": self.get_csrf(self.client)},
         )
@@ -232,7 +233,7 @@ class PresenceAppTests(unittest.TestCase):
             json={
                 "call_id": self.call_id,
                 "student_number": "ETU-001",
-                "verification_code": "code-secret-2026",
+                "verification_code": "042719",
             },
             headers={"X-CSRF-Token": token},
         )
@@ -337,22 +338,22 @@ class PresenceAppTests(unittest.TestCase):
         self.assertEqual(reset.status_code, 302)
         self.assertEqual(other_client.get("/").status_code, 302)
 
-    def test_short_student_verification_codes_are_rejected(self):
+    def test_new_student_codes_must_contain_exactly_six_digits(self):
         response = self.client.post(
             f"/classes/{self.class_id}/students",
             data={
                 "csrf_token": self.get_csrf(self.client),
-                "student_number": "ETU-SHORT",
+                "student_number": "ETU-INVALID",
                 "first_name": "Awa",
                 "last_name": "Diallo",
-                "verification_code": "weak",
+                "verification_code": "12A456",
             },
             follow_redirects=True,
         )
-        self.assertIn("16 caractères", response.get_data(as_text=True))
+        self.assertIn("exactement 6 chiffres", response.get_data(as_text=True))
         self.assertIsNone(
             db.session.execute(
-                db.select(Student).where(Student.student_number == "ETU-SHORT")
+                db.select(Student).where(Student.student_number == "ETU-INVALID")
             ).scalar_one_or_none()
         )
 
@@ -363,7 +364,7 @@ class PresenceAppTests(unittest.TestCase):
                 "file": (
                     io.BytesIO(
                         "matricule,nom,prénom,code de vérification\n"
-                        "ETU-SHORT-IMPORT,Diallo,Awa,weak\n".encode("utf-8")
+                        "ETU-SHORT-IMPORT,Diallo,Awa,12345\n".encode("utf-8")
                     ),
                     "liste.csv",
                 ),
@@ -371,7 +372,7 @@ class PresenceAppTests(unittest.TestCase):
             content_type="multipart/form-data",
             follow_redirects=True,
         )
-        self.assertIn("16 caractères", imported.get_data(as_text=True))
+        self.assertIn("exactement 6 chiffres", imported.get_data(as_text=True))
         self.assertIsNone(
             db.session.execute(
                 db.select(Student).where(
@@ -385,18 +386,18 @@ class PresenceAppTests(unittest.TestCase):
             json={
                 "call_id": self.call_id,
                 "student_number": "ETU-001",
-                "verification_code": "weak",
+                "verification_code": "12345",
             },
             headers={"X-CSRF-Token": self.get_csrf(self.client)},
         )
         self.assertEqual(linked.status_code, 400)
 
-    def test_teacher_can_replace_an_old_short_verification_code(self):
+    def test_teacher_can_replace_an_old_code_with_six_digits(self):
         student = db.session.get(Student, self.student_id)
         student.verification_hash = hash_secret("weak")
         db.session.commit()
 
-        new_code = "new-random-verification-2026"
+        new_code = "753104"
         updated = self.client.post(
             f"/classes/{self.class_id}/students/{self.student_id}/edit",
             data={
@@ -420,6 +421,23 @@ class PresenceAppTests(unittest.TestCase):
         )
         self.assertEqual(linked.status_code, 200, linked.get_json())
 
+    def test_existing_long_student_codes_still_work(self):
+        student = db.session.get(Student, self.student_id)
+        legacy_code = "old-verification-code-2026"
+        student.verification_hash = hash_secret(legacy_code)
+        db.session.commit()
+
+        linked = self.client.post(
+            "/api/public/lier",
+            json={
+                "call_id": self.call_id,
+                "student_number": "ETU-001",
+                "verification_code": legacy_code,
+            },
+            headers={"X-CSRF-Token": self.get_csrf(self.client)},
+        )
+        self.assertEqual(linked.status_code, 200, linked.get_json())
+
     def test_csv_import_and_wifi_restriction(self):
         imported = self.client.post(
             f"/classes/{self.class_id}/import",
@@ -428,7 +446,7 @@ class PresenceAppTests(unittest.TestCase):
                 "file": (
                     io.BytesIO(
                         "matricule,nom,prénom,code de vérification\n"
-                        "ETU-002,Traoré,Mariam,secret-import-code-2026\n".encode("utf-8")
+                        "ETU-002,Traoré,Mariam,104859\n".encode("utf-8")
                     ),
                     "liste.csv",
                 ),
@@ -466,7 +484,7 @@ class PresenceAppTests(unittest.TestCase):
                 "file": (
                     io.BytesIO(
                         "matricule;nom;prénom;code de vérification\n"
-                        "ETU-003;Traoré;Mariam;secret-csv-code-2026\n".encode("cp1252")
+                        "ETU-003;Traoré;Mariam;060314\n".encode("cp1252")
                     ),
                     "liste.csv",
                 ),
@@ -480,7 +498,7 @@ class PresenceAppTests(unittest.TestCase):
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(["matricule", "nom", "prénom", "code de vérification"])
-        sheet.append(["ETU-004", "Koné", "Aïcha", "secret-excel-code-2026"])
+        sheet.append(["ETU-004", "Koné", "Aïcha", 42])
         excel_file = io.BytesIO()
         workbook.save(excel_file)
         excel_file.seek(0)
@@ -501,6 +519,10 @@ class PresenceAppTests(unittest.TestCase):
             ).scalar_one().first_name,
             "Aïcha",
         )
+        imported_student = db.session.execute(
+            db.select(Student).where(Student.student_number == "ETU-004")
+        ).scalar_one()
+        self.assertTrue(check_secret("000042", imported_student.verification_hash))
 
     def test_teacher_cannot_access_another_teachers_class(self):
         other_client = self.app.test_client()

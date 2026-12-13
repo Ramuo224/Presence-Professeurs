@@ -9,7 +9,7 @@
     <div class="student-card-kicker">PREMIÈRE CONNEXION</div><h1>On fait connaissance.</h1><p>Associez cet appareil à votre matricule. Votre code de vérification vous a été communiqué par votre professeur.</p>
     <form id="link-form" class="form-stack">
       <label>Matricule<input name="student_number" autocomplete="username" placeholder="Ex. ETU-2025-0142" required maxlength="80"></label>
-      <label>Code de vérification<input name="verification_code" type="password" autocomplete="one-time-code" placeholder="Votre code personnel (16 caractères minimum)" required minlength="16" maxlength="200"></label>
+      <label>Code de vérification<input name="verification_code" type="password" inputmode="numeric" autocomplete="one-time-code" placeholder="Votre code à 6 chiffres" required minlength="6" maxlength="200"></label>
       <button class="button button-primary button-wide" type="submit">Associer cet appareil <span>→</span></button>
       <div id="link-error" class="student-error hidden" role="alert"></div>
     </form>

@@ -50,7 +50,7 @@ Utilisez un fichier `.csv`, `.xlsx` ou `.xlsm` avec les en-têtes. Les fichiers 
 matricule,nom,prénom,code de vérification
 ```
 
-Chaque étudiant doit recevoir un code unique et difficile à deviner d’au moins 16 caractères par un canal privé. Le code est haché lors de l’import et ne peut pas être récupéré depuis l’application. Un enseignant peut remplacer un ancien code depuis le formulaire de modification de l’étudiant.
+Chaque nouvel étudiant reçoit un code de vérification de 6 chiffres, à transmettre par un canal privé. Le code est haché lors de l’enregistrement et les essais d’association sont limités. Les anciens codes longs restent acceptés pour les étudiants déjà enregistrés ; un enseignant peut les remplacer par un code à 6 chiffres depuis le formulaire de modification.
 
 ## Tests
 
