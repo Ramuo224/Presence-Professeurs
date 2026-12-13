@@ -11,5 +11,7 @@ services:
         sync: false
       - key: SECRET_KEY
         generateValue: true
+      - key: STUDENT_CODE_PEPPER
+        generateValue: true
       - key: TRUST_PROXY
         value: "1"

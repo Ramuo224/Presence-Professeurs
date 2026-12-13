@@ -78,6 +78,33 @@ def check_secret(value: str, encoded: str | None) -> bool:
         return False
 
 
+def hash_student_verification_code(value: str) -> str:
+    pepper = (
+        current_app.config.get("STUDENT_CODE_PEPPER")
+        or current_app.config["SECRET_KEY"]
+    )
+    digest = hmac.new(
+        pepper.encode("utf-8"), value.encode("utf-8"), hashlib.sha256
+    )
+    return f"hmac-sha256:{digest.hexdigest()}"
+
+
+def check_student_verification_code(value: str, encoded: str | None) -> bool:
+    if not encoded:
+        return False
+    algorithm, separator, digest = encoded.partition(":")
+    if algorithm != "hmac-sha256" or not separator:
+        return check_secret(value, encoded)
+    pepper = (
+        current_app.config.get("STUDENT_CODE_PEPPER")
+        or current_app.config["SECRET_KEY"]
+    )
+    expected = hmac.new(
+        pepper.encode("utf-8"), value.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, digest)
+
+
 def is_new_student_verification_code(value: str) -> bool:
     return (
         len(value) == STUDENT_VERIFICATION_CODE_LENGTH
@@ -240,6 +267,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/"),
         BREVO_API_KEY=os.environ.get("BREVO_API_KEY", "").strip(),
         EMAIL_FROM=os.environ.get("EMAIL_FROM", "").strip(),
+        STUDENT_CODE_PEPPER=os.environ.get("STUDENT_CODE_PEPPER", "").strip(),
     )
     if test_config:
         app.config.update(test_config)
@@ -930,7 +958,7 @@ def register_routes(app: Flask) -> None:
                     student_number=number,
                     last_name=last,
                     first_name=first,
-                    verification_hash=hash_secret(verification),
+                    verification_hash=hash_student_verification_code(verification),
                 )
             )
             db.session.commit()
@@ -967,7 +995,7 @@ def register_routes(app: Flask) -> None:
                         student_number=number,
                         last_name=last,
                         first_name=first,
-                        verification_hash=hash_secret(verification),
+                        verification_hash=hash_student_verification_code(verification),
                     )
                 )
             db.session.add_all(new_students)
@@ -1012,7 +1040,9 @@ def register_routes(app: Flask) -> None:
                 student.last_name = last
                 student.first_name = first
                 if verification:
-                    student.verification_hash = hash_secret(verification)
+                    student.verification_hash = hash_student_verification_code(
+                        verification
+                    )
                 db.session.commit()
                 flash("Les informations de l'étudiant ont été mises à jour.", "success")
         return redirect(url_for("class_detail", class_id=class_id))
@@ -1221,7 +1251,9 @@ def register_routes(app: Flask) -> None:
                 Student.student_number == student_number,
             )
         ).scalar_one_or_none()
-        if student is None or not check_secret(verification, student.verification_hash):
+        if student is None or not check_student_verification_code(
+            verification, student.verification_hash
+        ):
             return jsonify(error="Matricule ou code de vérification incorrect."), 403
         current_device = device_tokens().get(str(call.classroom_id))
         if student.device_hash:

@@ -17,7 +17,7 @@ from app import (
     Teacher,
     create_app,
     db,
-    check_secret,
+    check_student_verification_code,
     hash_secret,
     qr_token,
     send_transactional_email,
@@ -31,6 +31,7 @@ class PresenceAppTests(unittest.TestCase):
             {
                 "TESTING": True,
                 "SECRET_KEY": "test-key",
+                "STUDENT_CODE_PEPPER": "test-student-code-pepper",
                 "SQLALCHEMY_DATABASE_URI": "sqlite://",
                 "WTF_CSRF_ENABLED": False,
                 "REGISTRATION_INVITE_CODE": "test-invite-code-is-long-enough-123",
@@ -502,15 +503,19 @@ class PresenceAppTests(unittest.TestCase):
         excel_file = io.BytesIO()
         workbook.save(excel_file)
         excel_file.seek(0)
-        excel_import = self.client.post(
-            f"/classes/{self.class_id}/import",
-            data={
-                "csrf_token": self.get_csrf(self.client),
-                "file": (excel_file, "liste.xlsx"),
-            },
-            content_type="multipart/form-data",
-            follow_redirects=True,
-        )
+        with patch(
+            "app.hashlib.pbkdf2_hmac",
+            side_effect=AssertionError("Student code imports must not use PBKDF2"),
+        ):
+            excel_import = self.client.post(
+                f"/classes/{self.class_id}/import",
+                data={
+                    "csrf_token": self.get_csrf(self.client),
+                    "file": (excel_file, "liste.xlsx"),
+                },
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
         self.assertEqual(excel_import.status_code, 200)
         self.assertIn("1 étudiant(s) importé(s).", excel_import.get_data(as_text=True))
         self.assertEqual(
@@ -522,7 +527,11 @@ class PresenceAppTests(unittest.TestCase):
         imported_student = db.session.execute(
             db.select(Student).where(Student.student_number == "ETU-004")
         ).scalar_one()
-        self.assertTrue(check_secret("000042", imported_student.verification_hash))
+        self.assertTrue(
+            check_student_verification_code(
+                "000042", imported_student.verification_hash
+            )
+        )
 
     def test_teacher_cannot_access_another_teachers_class(self):
         other_client = self.app.test_client()

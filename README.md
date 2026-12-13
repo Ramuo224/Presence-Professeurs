@@ -23,10 +23,11 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 $env:SECRET_KEY = (python -c "import secrets; print(secrets.token_hex(32))")
+$env:STUDENT_CODE_PEPPER = (python -c "import secrets; print(secrets.token_hex(32))")
 python app.py
 ```
 
-Ouvrez ensuite <http://127.0.0.1:5000>. La base SQLite est créée dans `instance\presence.db`.
+Gardez les mêmes valeurs secrètes lors des redémarrages si vous conservez les données. Ouvrez ensuite <http://127.0.0.1:5000>. La base SQLite est créée dans `instance\presence.db`.
 
 Pour un déploiement, définissez `SECRET_KEY` avec une valeur aléatoire persistante et `DATABASE_URL` avec une base PostgreSQL. Activez le proxy approuvé avec `TRUST_PROXY=1` uniquement si l’application est derrière un proxy inverse de confiance. En HTTPS, les cookies d’appareil sont automatiquement marqués `Secure`.
 
@@ -70,6 +71,6 @@ Le fichier `render.yaml` configure le service web Render existant en Oregon et d
 2. Créez un projet PostgreSQL sur Neon avec l’offre Free et copiez sa chaîne de connexion PostgreSQL.
 3. Dans les paramètres du service Render `Presence-Professeurs`, ajoutez `DATABASE_URL` avec cette chaîne comme valeur secrète, puis redéployez.
 
-`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Configurez `REGISTRATION_INVITE_CODE` pour autoriser les nouvelles inscriptions. Pour activer la réinitialisation de mot de passe par courriel, configurez `BREVO_API_KEY` et `EMAIL_FROM`.
+`SECRET_KEY` et `STUDENT_CODE_PEPPER` sont générées par Render ; `TRUST_PROXY` est activé pour son proxy HTTPS. Pour un service Render déjà créé, ajoutez `STUDENT_CODE_PEPPER` dans Environment avec une valeur générée, puis enregistrez avant le déploiement. Configurez `REGISTRATION_INVITE_CODE` pour autoriser les nouvelles inscriptions. Pour activer la réinitialisation de mot de passe par courriel, configurez `BREVO_API_KEY` et `EMAIL_FROM`.
 
 La nouvelle base sera vide : les données de `instance\presence.db` sur votre ordinateur et celles éventuellement stockées par le service Render ne sont pas copiées automatiquement. Neon Free met le calcul en veille après inactivité ; la première requête suivante peut être plus lente.
