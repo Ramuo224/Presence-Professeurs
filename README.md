@@ -32,11 +32,11 @@ Pour un déploiement, définissez `SECRET_KEY` avec une valeur aléatoire persis
 
 ### Envoi des courriels
 
-Les courriels transactionnels (approbation d’inscription et réinitialisation du mot de passe) passent par l’API HTTPS de Brevo. Cela fonctionne avec l’offre Render Free, qui bloque les connexions SMTP sortantes. Configurez `BREVO_API_KEY` avec une clé API Brevo et `EMAIL_FROM` avec une adresse d’expéditeur vérifiée dans Brevo.
+La réinitialisation du mot de passe utilise l’API HTTPS de Brevo. Cela fonctionne avec l’offre Render Free, qui bloque les connexions SMTP sortantes. Configurez `BREVO_API_KEY` avec une clé API Brevo et `EMAIL_FROM` avec une adresse d’expéditeur vérifiée dans Brevo.
 
-### Approbation des inscriptions
+### Accès par invitation
 
-Chaque nouvelle demande de compte reste bloquée jusqu’à la décision de l’administrateur. Configurez `REGISTRATION_APPROVAL_EMAIL` avec l’adresse qui reçoit les demandes et `PUBLIC_BASE_URL` avec l’URL HTTPS publique du site. L’e-mail contient un lien sécurisé, à usage unique et valable 24 heures, qui ouvre une page pour approuver ou refuser la demande. Les comptes déjà existants restent actifs.
+Les nouveaux comptes nécessitent le code partagé défini dans `REGISTRATION_INVITE_CODE`. Configurez dans Render une valeur aléatoire d’au moins 24 caractères et communiquez-la uniquement aux enseignants autorisés. Toute personne ayant le code peut s’inscrire ; changez-le dans Render s’il est divulgué. Les comptes déjà existants restent actifs. L’inscription est bloquée si la variable n’est pas configurée.
 
 ### Contrôle Wi-Fi
 
@@ -70,6 +70,6 @@ Le fichier `render.yaml` configure le service web Render existant en Oregon et d
 2. Créez un projet PostgreSQL sur Neon avec l’offre Free et copiez sa chaîne de connexion PostgreSQL.
 3. Dans les paramètres du service Render `Presence-Professeurs`, ajoutez `DATABASE_URL` avec cette chaîne comme valeur secrète, puis redéployez.
 
-`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Pour l’envoi de courriels, configurez `BREVO_API_KEY` et `EMAIL_FROM`. L’approbation des inscriptions nécessite également `REGISTRATION_APPROVAL_EMAIL` et `PUBLIC_BASE_URL`.
+`SECRET_KEY` est générée par Render et `TRUST_PROXY` est activé pour son proxy HTTPS. Configurez `REGISTRATION_INVITE_CODE` pour autoriser les nouvelles inscriptions. Pour activer la réinitialisation de mot de passe par courriel, configurez `BREVO_API_KEY` et `EMAIL_FROM`.
 
 La nouvelle base sera vide : les données de `instance\presence.db` sur votre ordinateur et celles éventuellement stockées par le service Render ne sont pas copiées automatiquement. Neon Free met le calcul en veille après inactivité ; la première requête suivante peut être plus lente.
